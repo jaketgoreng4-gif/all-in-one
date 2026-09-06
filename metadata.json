@@ -1,0 +1,6 @@
+{
+  "name": "HAMA STUDIO - Vector & Image Asset Inspector & Optimizer",
+  "description": "Inspeksi aset vektor dan gambar secara menyeluruh, optimasi SVG/EPS, menjaga metadata (XMP, Dublin Core, EXIF) tetap utuh, deteksi AI dan tracing, serta standardisasi resolusi microstock.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
