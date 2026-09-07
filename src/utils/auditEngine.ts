@@ -1,5 +1,6 @@
 import { FileAuditInfo } from '../types';
 import { extractMetadataFromText } from './metadataEngine';
+import { generateClientSideEpsPreview } from './epsPreviewEngine';
 
 /**
  * Checks vector dimensions from SVG or EPS text
@@ -226,10 +227,14 @@ export async function checkTransparency(
   file: File,
   ext: string,
   svgText?: string
-): Promise<'✅ Transparan' | '❌ Solid BG' | '❌ Solid (No Alpha)' | 'N/A (EPS)' | 'Audit Error'> {
+): Promise<'✅ Transparan' | '❌ Solid BG' | '❌ Solid (No Alpha)' | 'Audit Error'> {
   const e = ext.toLowerCase();
-  if (e === 'eps') return 'N/A (EPS)';
   if (e === 'jpg' || e === 'jpeg' || e === 'bmp') return '❌ Solid (No Alpha)';
+
+  if (e === 'eps' && svgText) {
+    const hasBgRect = /^\s*0\s+0\s+\d+(\.\d+)?\s+\d+(\.\d+)?\s+re\s+(fill|eofill)\s*$/gim.test(svgText);
+    return hasBgRect ? '❌ Solid BG' : '✅ Transparan';
+  }
 
   try {
     // For SVG: inspect background rects and alpha
@@ -358,8 +363,13 @@ export async function auditFile(file: File): Promise<FileAuditInfo> {
   } else if (['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(ext)) {
     previewUrl = URL.createObjectURL(file);
   } else if (ext === 'eps') {
-    // EPS cannot be rendered directly in browser <img>, we render a vector placeholder or parsed canvas
-    previewUrl = '';
+    // 100% Client-Side EPS Preview Generation (ideal for Vercel deployment)
+    try {
+      const epsPreview = await generateClientSideEpsPreview(file, rawContent);
+      previewUrl = epsPreview.previewUrl;
+    } catch {
+      previewUrl = '';
+    }
   }
 
   return {

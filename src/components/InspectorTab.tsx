@@ -325,6 +325,30 @@ export const InspectorTab: React.FC = () => {
               <span>{selectedAudit.metadataStatus} - Rincian Data Lengkap</span>
             </div>
 
+            {/* Asset Visual Preview (Client-Side Vector/Raster) */}
+            {selectedAudit.previewUrl && (
+              <div className="flex justify-center p-3 bg-[#0f172a] rounded-lg border border-[#334155]">
+                <div
+                  className="h-40 w-full flex items-center justify-center rounded p-2"
+                  style={{
+                    backgroundImage: `
+                      linear-gradient(45deg, #1e293b 25%, transparent 25%), 
+                      linear-gradient(-45deg, #1e293b 25%, transparent 25%), 
+                      linear-gradient(45deg, transparent 75%, #1e293b 75%), 
+                      linear-gradient(-45deg, transparent 75%, #1e293b 75%)`,
+                    backgroundSize: '12px 12px',
+                    backgroundPosition: '0 0, 0 6px, 6px -6px, -6px 0px',
+                  }}
+                >
+                  <img
+                    src={selectedAudit.previewUrl}
+                    alt={selectedAudit.filename}
+                    className="max-h-36 max-w-full object-contain rounded"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Metadata Fields */}
             <div className="bg-[#0f172a] border border-[#334155] rounded-lg p-4 space-y-2.5 text-xs text-[#cbd5e1]">
               <div>

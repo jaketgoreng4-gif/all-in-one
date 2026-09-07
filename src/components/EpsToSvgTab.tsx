@@ -26,6 +26,7 @@ import {
 import { downloadFile, downloadZipArchive } from '../utils/exporter';
 import { SAMPLE_EPS_POSTSCRIPT } from '../utils/sampleData';
 import { optimizeSvg } from '../utils/svgOptimizer';
+import { generateClientSideEpsPreview } from '../utils/epsPreviewEngine';
 import { FolderOutputSelector } from './FolderOutputSelector';
 import { saveResultsToFolder } from '../utils/fileSystem';
 
@@ -42,7 +43,7 @@ export const EpsToSvgTab: React.FC<EpsToSvgTabProps> = ({
   outputDir,
   onSelectOutputDir,
 }) => {
-  const [files, setFiles] = useState<{ file: File; text: string; id: string }[]>([]);
+  const [files, setFiles] = useState<{ file: File; text: string; id: string; previewUrl?: string }[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('Status: Siap.');
@@ -107,16 +108,24 @@ export const EpsToSvgTab: React.FC<EpsToSvgTabProps> = ({
 
   const handleFileUpload = async (fileList: FileList | null) => {
     if (!fileList) return;
-    const newFiles: { file: File; text: string; id: string }[] = [];
+    const newFiles: { file: File; text: string; id: string; previewUrl?: string }[] = [];
 
     for (let i = 0; i < fileList.length; i++) {
       const f = fileList[i];
       if (f.name.toLowerCase().endsWith('.eps')) {
         const text = await f.text();
+        let previewUrl = '';
+        try {
+          const previewRes = await generateClientSideEpsPreview(f, text);
+          previewUrl = previewRes.previewUrl;
+        } catch {
+          // fallback
+        }
         newFiles.push({
           file: f,
           text,
           id: Math.random().toString(36).substring(2, 9),
+          previewUrl,
         });
       }
     }
@@ -131,13 +140,18 @@ export const EpsToSvgTab: React.FC<EpsToSvgTabProps> = ({
     }
   };
 
-  const loadSample = () => {
+  const loadSample = async () => {
     const file = new File([SAMPLE_EPS_POSTSCRIPT], 'sample_vector_badge.eps', {
       type: 'application/postscript',
     });
+    let previewUrl = '';
+    try {
+      const previewRes = await generateClientSideEpsPreview(file, SAMPLE_EPS_POSTSCRIPT);
+      previewUrl = previewRes.previewUrl;
+    } catch {}
     setFiles((prev) => [
       ...prev,
-      { file, text: SAMPLE_EPS_POSTSCRIPT, id: 'sample-eps' },
+      { file, text: SAMPLE_EPS_POSTSCRIPT, id: 'sample-eps', previewUrl },
     ]);
   };
 
@@ -416,7 +430,7 @@ export const EpsToSvgTab: React.FC<EpsToSvgTabProps> = ({
             )}
           </div>
 
-          <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+          <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
             {files.length === 0 ? (
               <p className="text-xs text-[#64748b] text-center py-4">
                 Belum ada file EPS ditambahkan.
@@ -425,22 +439,46 @@ export const EpsToSvgTab: React.FC<EpsToSvgTabProps> = ({
               files.map((f) => (
                 <div
                   key={f.id}
-                  className="flex items-center justify-between bg-[#0f172a] px-3 py-2 rounded border border-[#334155] text-xs"
+                  className="flex items-center justify-between bg-[#0f172a] p-2 rounded-lg border border-[#334155] text-xs gap-2"
                 >
-                  <span className="font-mono text-[#f8fafc] truncate max-w-[280px]">
-                    {f.file.name}
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <span className="text-[11px] text-[#94a3b8]">
-                      {(f.file.size / 1024).toFixed(1)} KB
-                    </span>
-                    <button
-                      onClick={() => removeFile(f.id)}
-                      className="text-[#94a3b8] hover:text-[#ef4444]"
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className="w-9 h-9 rounded bg-[#1e293b] border border-[#334155] overflow-hidden flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundImage: `linear-gradient(45deg, #1e293b 25%, transparent 25%), 
+                                          linear-gradient(-45deg, #1e293b 25%, transparent 25%), 
+                                          linear-gradient(45deg, transparent 75%, #1e293b 75%), 
+                                          linear-gradient(-45deg, transparent 75%, #1e293b 75%)`,
+                        backgroundSize: '8px 8px',
+                        backgroundPosition: '0 0, 0 4px, 4px -4px, -4px 0px',
+                      }}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      {f.previewUrl ? (
+                        <img
+                          src={f.previewUrl}
+                          alt={f.file.name}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <span className="text-[9px] font-bold text-[#10b981]">EPS</span>
+                      )}
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <span className="font-mono text-[#f8fafc] font-medium truncate max-w-[200px]">
+                        {f.file.name}
+                      </span>
+                      <span className="text-[10px] text-[#38bdf8] flex items-center gap-1">
+                        {(f.file.size / 1024).toFixed(1)} KB • <span className="text-[#10b981]">Preview EPS Aktif</span>
+                      </span>
+                    </div>
                   </div>
+                  <button
+                    onClick={() => removeFile(f.id)}
+                    className="p-1 text-[#94a3b8] hover:text-[#ef4444] rounded hover:bg-[#1e293b] transition-colors shrink-0"
+                    title="Hapus file"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               ))
             )}

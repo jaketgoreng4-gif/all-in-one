@@ -1,6 +1,11 @@
 import { EpsOptimizeSettings, ProcessedResult, SignatureTarget } from '../types';
 import { extractMetadataFromText, injectSignatureInEps } from './metadataEngine';
 import { optimizeSvg } from './svgOptimizer';
+import {
+  interpretPostScriptToSvg,
+  extractXmpThumbnail,
+  extractAiHexPreview,
+} from './epsPreviewEngine';
 
 interface EpsBoundingBox {
   llx: number;
@@ -43,169 +48,36 @@ export function parseEpsBoundingBox(content: string): EpsBoundingBox {
 export function convertEpsToSvg(epsText: string, filename: string): string {
   const bbox = parseEpsBoundingBox(epsText);
   const metadata = extractMetadataFromText(epsText, 'eps');
+  const w = Math.round(bbox.width);
+  const h = Math.round(bbox.height);
 
-  // Tokenize lines to extract standard PostScript path commands
-  const lines = epsText.split(/\r?\n/);
-  const svgPaths: string[] = [];
+  // 1. Run stack-based PostScript vector interpreter
+  const interpreted = interpretPostScriptToSvg(epsText, filename);
+  let vectorBody = '';
 
-  let currentPath: string[] = [];
-  let currentColor = '#000000';
-  let currentStroke = 'none';
-  let currentFill = '#000000';
-  let strokeWidth = 1;
-
-  // EPS to SVG Y-inversion helper
-  const transformY = (y: number): number => {
-    return Number((bbox.ury - (y - bbox.lly)).toFixed(2));
-  };
-
-  const transformX = (x: number): number => {
-    return Number((x - bbox.llx).toFixed(2));
-  };
-
-  // Helper to parse RGB from PostScript 0..1 or 0..255
-  const parseColorComponents = (vals: number[]): string => {
-    if (vals.length === 3) {
-      const r = Math.min(255, Math.max(0, Math.round(vals[0] <= 1 ? vals[0] * 255 : vals[0])));
-      const g = Math.min(255, Math.max(0, Math.round(vals[1] <= 1 ? vals[1] * 255 : vals[1])));
-      const b = Math.min(255, Math.max(0, Math.round(vals[2] <= 1 ? vals[2] * 255 : vals[2])));
-      return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
-    }
-    if (vals.length === 4) {
-      // CMYK to RGB
-      const c = vals[0] <= 1 ? vals[0] : vals[0] / 100;
-      const m = vals[1] <= 1 ? vals[1] : vals[1] / 100;
-      const y = vals[2] <= 1 ? vals[2] : vals[2] / 100;
-      const k = vals[3] <= 1 ? vals[3] : vals[3] / 100;
-      const r = Math.round(255 * (1 - c) * (1 - k));
-      const g = Math.round(255 * (1 - m) * (1 - k));
-      const b = Math.round(255 * (1 - y) * (1 - k));
-      return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
-    }
-    return '#000000';
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i].trim();
-    if (!rawLine || rawLine.startsWith('%')) continue;
-
-    // Tokenize line
-    const tokens = rawLine.split(/\s+/);
-    const lastTok = tokens[tokens.length - 1];
-
-    // Colors: setrgbcolor, rg, setcmykcolor, k, g, setgray
-    if (lastTok === 'setrgbcolor' || lastTok === 'rg' || lastTok === 'RG') {
-      const vals = tokens.slice(0, 3).map((v) => parseFloat(v));
-      if (vals.every((n) => !isNaN(n))) {
-        currentColor = parseColorComponents(vals);
-        if (lastTok === 'RG') currentStroke = currentColor;
-        else currentFill = currentColor;
-      }
-      continue;
-    }
-
-    if (lastTok === 'setcmykcolor' || lastTok === 'k' || lastTok === 'K') {
-      const vals = tokens.slice(0, 4).map((v) => parseFloat(v));
-      if (vals.every((n) => !isNaN(n))) {
-        currentColor = parseColorComponents(vals);
-        if (lastTok === 'K') currentStroke = currentColor;
-        else currentFill = currentColor;
-      }
-      continue;
-    }
-
-    if (lastTok === 'setgray' || lastTok === 'g' || lastTok === 'G') {
-      const val = parseFloat(tokens[0]);
-      if (!isNaN(val)) {
-        const c = parseColorComponents([val, val, val]);
-        if (lastTok === 'G') currentStroke = c;
-        else currentFill = c;
-      }
-      continue;
-    }
-
-    // Set line width
-    if (lastTok === 'setlinewidth' || lastTok === 'w') {
-      const val = parseFloat(tokens[0]);
-      if (!isNaN(val)) strokeWidth = Math.max(0.5, val);
-      continue;
-    }
-
-    // Moveto
-    if (lastTok === 'moveto' || lastTok === 'm') {
-      const x = parseFloat(tokens[0]);
-      const y = parseFloat(tokens[1]);
-      if (!isNaN(x) && !isNaN(y)) {
-        currentPath.push(`M ${transformX(x)} ${transformY(y)}`);
-      }
-      continue;
-    }
-
-    // Lineto
-    if (lastTok === 'lineto' || lastTok === 'l') {
-      const x = parseFloat(tokens[0]);
-      const y = parseFloat(tokens[1]);
-      if (!isNaN(x) && !isNaN(y)) {
-        currentPath.push(`L ${transformX(x)} ${transformY(y)}`);
-      }
-      continue;
-    }
-
-    // Curveto (Cubic Bezier: x1 y1 x2 y2 x3 y3 curveto)
-    if (lastTok === 'curveto' || lastTok === 'c') {
-      const nums = tokens.slice(0, 6).map((n) => parseFloat(n));
-      if (nums.every((n) => !isNaN(n))) {
-        const x1 = transformX(nums[0]);
-        const y1 = transformY(nums[1]);
-        const x2 = transformX(nums[2]);
-        const y2 = transformY(nums[3]);
-        const x3 = transformX(nums[4]);
-        const y3 = transformY(nums[5]);
-        currentPath.push(`C ${x1} ${y1}, ${x2} ${y2}, ${x3} ${y3}`);
-      }
-      continue;
-    }
-
-    // Closepath
-    if (lastTok === 'closepath' || lastTok === 'h') {
-      currentPath.push('Z');
-      continue;
-    }
-
-    // Rectangle shortcut: x y w h re
-    if (lastTok === 're') {
-      const nums = tokens.slice(0, 4).map((n) => parseFloat(n));
-      if (nums.every((n) => !isNaN(n))) {
-        const rx = transformX(nums[0]);
-        const ry = transformY(nums[1] + nums[3]);
-        const rw = nums[2];
-        const rh = nums[3];
-        currentPath.push(`M ${rx} ${ry} h ${rw} v ${rh} h ${-rw} Z`);
-      }
-      continue;
-    }
-
-    // Fill / Stroke commands: f, F, fill, s, S, stroke, b, B (fill and stroke)
-    if (['f', 'F', 'fill', 'eofill', 's', 'S', 'stroke', 'b', 'B'].includes(lastTok)) {
-      if (currentPath.length > 0) {
-        const dAttr = currentPath.join(' ');
-        const isStroke = ['s', 'S', 'stroke', 'b', 'B'].includes(lastTok);
-        const isFill = ['f', 'F', 'fill', 'eofill', 'b', 'B'].includes(lastTok);
-
-        const fColor = isFill ? currentFill : 'none';
-        const sColor = isStroke ? (currentStroke !== 'none' ? currentStroke : currentColor) : 'none';
-        const sW = isStroke ? ` stroke-width="${strokeWidth}"` : '';
-
-        svgPaths.push(`  <path d="${dAttr}" fill="${fColor}" stroke="${sColor}"${sW} />`);
-        currentPath = [];
-      }
-      continue;
+  if (interpreted.pathCount > 0) {
+    // Extract inner content from interpreted SVG
+    const match = interpreted.svg.match(/<g id="EPS_Vector_Layer">([\s\S]*?)<\/g>/i);
+    if (match && match[1]) {
+      vectorBody = match[1];
     }
   }
 
-  // If path remains unclosed
-  if (currentPath.length > 0) {
-    svgPaths.push(`  <path d="${currentPath.join(' ')}" fill="${currentFill}" stroke="none" />`);
+  // 2. If no vector paths found, try embedded XMP or AI7 thumbnail
+  if (!vectorBody || interpreted.pathCount === 0) {
+    const xmpThumb = extractXmpThumbnail(epsText);
+    const hexThumb = !xmpThumb ? extractAiHexPreview(epsText) : null;
+    const thumbUrl = xmpThumb || hexThumb;
+
+    if (thumbUrl) {
+      vectorBody = `  <image href="${thumbUrl}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" />`;
+    }
+  }
+
+  // 3. Fallback placeholder if no paths or thumbnails were recovered
+  if (!vectorBody.trim()) {
+    const cleanName = filename.replace(/\.eps$/i, '');
+    vectorBody = `  <!-- Fallback EPS Vector Content -->\n  <rect width="${w}" height="${h}" fill="none" stroke="#38bdf8" stroke-dasharray="4,4" />\n  <circle cx="${w / 2}" cy="${h / 2}" r="${Math.min(w, h) * 0.2}" fill="#38bdf8" opacity="0.1" />\n  <text x="${w / 2}" y="${h / 2}" fill="#94a3b8" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="14">${escapeXml(cleanName)} (EPS Vector)</text>`;
   }
 
   // Build Dublin Core / XMP metadata block to ensure nothing is lost
@@ -242,9 +114,6 @@ ${keywordsBlock}
     </rdf:RDF>
   </metadata>`;
 
-  const w = Math.round(bbox.width);
-  const h = Math.round(bbox.height);
-
   // Assemble full SVG
   return `<?xml version="1.0" encoding="utf-8"?>
 <!-- Generator: Adobe Illustrator 28.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->
@@ -252,7 +121,7 @@ ${keywordsBlock}
      width="${w}px" height="${h}px" viewBox="0 0 ${w} ${h}">
 ${metadataXml}
 <g id="Layer_1">
-${svgPaths.length > 0 ? svgPaths.join('\n') : `  <!-- Converted EPS Vector Content -->\n  <rect width="${w}" height="${h}" fill="none" stroke="#38bdf8" stroke-dasharray="4,4" />\n  <text x="${w / 2}" y="${h / 2}" fill="#94a3b8" text-anchor="middle" font-family="sans-serif" font-size="14">${escapeXml(filename)} (EPS Vector)</text>`}
+${vectorBody}
 </g>
 </svg>`;
 }
