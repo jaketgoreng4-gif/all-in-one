@@ -113,20 +113,27 @@ export const EpsToSvgTab: React.FC<EpsToSvgTabProps> = ({
     for (let i = 0; i < fileList.length; i++) {
       const f = fileList[i];
       if (f.name.toLowerCase().endsWith('.eps')) {
-        const text = await f.text();
-        let previewUrl = '';
         try {
-          const previewRes = await generateClientSideEpsPreview(f, text);
-          previewUrl = previewRes.previewUrl;
+          const text = await f.text();
+          let previewUrl = '';
+          try {
+            const previewRes = await generateClientSideEpsPreview(f, text);
+            previewUrl = previewRes.previewUrl;
+          } catch {
+            // fallback
+          }
+          newFiles.push({
+            file: f,
+            text,
+            id: Math.random().toString(36).substring(2, 9),
+            previewUrl,
+          });
         } catch {
-          // fallback
+          // ignore corrupted file
         }
-        newFiles.push({
-          file: f,
-          text,
-          id: Math.random().toString(36).substring(2, 9),
-          previewUrl,
-        });
+        if (i % 3 === 0) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
     }
 
@@ -323,6 +330,8 @@ export const EpsToSvgTab: React.FC<EpsToSvgTabProps> = ({
       }
 
       setProgress(Math.round(((i + 1) / files.length) * 100));
+      // Yield control to browser so UI stays responsive and memory is freed
+      await new Promise((r) => setTimeout(r, 10));
     }
 
     setProcessedResults(results);

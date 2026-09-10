@@ -5,7 +5,9 @@ import {
   interpretPostScriptToSvg,
   extractXmpThumbnail,
   extractAiHexPreview,
+  InterpretOptions,
 } from './epsPreviewEngine';
+import { scaleEpsNative } from './artboardEngine';
 
 interface EpsBoundingBox {
   llx: number;
@@ -45,14 +47,18 @@ export function parseEpsBoundingBox(content: string): EpsBoundingBox {
  * Handles PS coordinate transformation (bottom-left to top-left SVG)
  * and extracts color, paths, and curves.
  */
-export function convertEpsToSvg(epsText: string, filename: string): string {
+export function convertEpsToSvg(
+  epsText: string,
+  filename: string,
+  options?: InterpretOptions
+): string {
   const bbox = parseEpsBoundingBox(epsText);
   const metadata = extractMetadataFromText(epsText, 'eps');
   const w = Math.round(bbox.width);
   const h = Math.round(bbox.height);
 
   // 1. Run stack-based PostScript vector interpreter
-  const interpreted = interpretPostScriptToSvg(epsText, filename);
+  const interpreted = interpretPostScriptToSvg(epsText, filename, options);
   let vectorBody = '';
 
   if (interpreted.pathCount > 0) {
@@ -166,8 +172,16 @@ export async function optimizeEps(
     // 3. Inject Spoofed Signature (Adobe Illustrator or Inkscape)
     outputContent = injectSignatureInEps(outputContent, settings.signatureTarget, originalFilename);
 
+    // 3b. Scale EPS artboard natively to target Microstock resolution if requested
+    if (
+      settings.targetMp &&
+      settings.targetMp !== 'Original (Tanpa Resize)'
+    ) {
+      outputContent = scaleEpsNative(outputContent, settings.targetMp);
+    }
+
     // 4. Convert to SVG to generate a high-fidelity preview and verify metadata
-    const svgConverted = convertEpsToSvg(outputContent, originalFilename);
+    const svgConverted = convertEpsToSvg(outputContent, originalFilename, { flipY: settings.flipY });
     const optimizedSvgRes = await optimizeSvg(
       svgConverted,
       {
@@ -181,6 +195,7 @@ export async function optimizeEps(
         signatureTarget: settings.signatureTarget,
         preserveMetadataStrict: true,
         outputFormat: 'svg',
+        flipY: settings.flipY,
       },
       originalFilename
     );
@@ -448,6 +463,8 @@ export function convertSvgToEps(
   const creatorStr =
     signatureTarget === 'Adobe Illustrator'
       ? 'Adobe Illustrator 28.0 (Windows)'
+      : signatureTarget === 'CorelDRAW'
+      ? 'CorelDRAW 2024'
       : 'Inkscape 1.3.2';
 
   const cleanTitle = metadata.title || filename.replace(/\.(svg|eps)$/i, '');

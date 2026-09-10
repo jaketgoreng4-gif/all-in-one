@@ -245,23 +245,75 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${valR.toString(16).padStart(2, '0')}${valG.toString(16).padStart(2, '0')}${valB.toString(16).padStart(2, '0')}`;
 }
 
+export interface InterpretOptions {
+  flipY?: boolean;
+}
+
+/**
+ * 2D Affine Matrix Helpers: [a, b, c, d, tx, ty]
+ */
+type Matrix2D = [number, number, number, number, number, number];
+
+function createIdentityMatrix(): Matrix2D {
+  return [1, 0, 0, 1, 0, 0];
+}
+
+function multiplyMatrix(m1: Matrix2D, m2: Matrix2D): Matrix2D {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+}
+
 /**
  * Strategy 4: High-Fidelity Client-Side PostScript Vector Interpreter to SVG
+ * Supports 2D affine matrix (scale, translate, rotate, concat) so standard Illustrator/Inkscape
+ * EPS files with '1 -1 scale' or top-down coordinates render upright and identical to the original object.
  */
 export function interpretPostScriptToSvg(
   epsContent: string,
-  filename: string = 'vector.eps'
+  filename: string = 'vector.eps',
+  options?: InterpretOptions
 ): { svg: string; width: number; height: number; pathCount: number } {
   const bbox = parseBoundingBox(epsContent);
   const w = bbox.width;
   const h = bbox.height;
 
-  const transformX = (x: number): number => {
-    return Number((x - bbox.llx).toFixed(2));
+  let currentMatrix: Matrix2D = createIdentityMatrix();
+
+  const transformPoint = (px: number, py: number): { x: number; y: number } => {
+    // 1. Apply active PostScript affine matrix
+    const mx = currentMatrix[0] * px + currentMatrix[2] * py + currentMatrix[4];
+    const my = currentMatrix[1] * px + currentMatrix[3] * py + currentMatrix[5];
+
+    // Standard PostScript bottom-up to SVG top-down coordinate transformation.
+    // In PostScript, device space coordinates ALWAYS have the origin at the bottom-left,
+    // with Y increasing upwards towards bbox.ury regardless of whether CTM uses '1 -1 scale'.
+    // Mapping PostScript device space to SVG top-down space is strictly: svgY = bbox.ury - my.
+    const svgX = mx - bbox.llx;
+    let svgY = bbox.ury - my;
+
+    // Optional manual flip override if requested
+    if (options?.flipY) {
+      svgY = h - svgY;
+    }
+
+    return {
+      x: Number(svgX.toFixed(2)),
+      y: Number(svgY.toFixed(2)),
+    };
   };
 
-  const transformY = (y: number): number => {
-    return Number((bbox.ury - (y - bbox.lly)).toFixed(2));
+  const transformX = (x: number, y: number = 0): number => {
+    return transformPoint(x, y).x;
+  };
+
+  const transformY = (y: number, x: number = 0): number => {
+    return transformPoint(x, y).y;
   };
 
   // Stack-based PostScript interpreter
@@ -281,6 +333,7 @@ export function interpretPostScriptToSvg(
     strokeWidth: number;
     lineCap: string;
     lineJoin: string;
+    matrix: Matrix2D;
   }
   const gstateStack: GState[] = [];
 
@@ -415,7 +468,8 @@ export function interpretPostScriptToSvg(
           if (operandStack.length >= 2) {
             const py = operandStack.pop() as number;
             const px = operandStack.pop() as number;
-            currentPathOps.push(`M ${transformX(px)} ${transformY(py)}`);
+            const pt = transformPoint(px, py);
+            currentPathOps.push(`M ${pt.x} ${pt.y}`);
           }
           break;
         }
@@ -425,7 +479,8 @@ export function interpretPostScriptToSvg(
           if (operandStack.length >= 2) {
             const py = operandStack.pop() as number;
             const px = operandStack.pop() as number;
-            currentPathOps.push(`L ${transformX(px)} ${transformY(py)}`);
+            const pt = transformPoint(px, py);
+            currentPathOps.push(`L ${pt.x} ${pt.y}`);
           }
           break;
         }
@@ -439,8 +494,11 @@ export function interpretPostScriptToSvg(
             const x2 = operandStack.pop() as number;
             const y1 = operandStack.pop() as number;
             const x1 = operandStack.pop() as number;
+            const p1 = transformPoint(x1, y1);
+            const p2 = transformPoint(x2, y2);
+            const p3 = transformPoint(x3, y3);
             currentPathOps.push(
-              `C ${transformX(x1)} ${transformY(y1)}, ${transformX(x2)} ${transformY(y2)}, ${transformX(x3)} ${transformY(y3)}`
+              `C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`
             );
           }
           break;
@@ -453,7 +511,9 @@ export function interpretPostScriptToSvg(
             const x3 = operandStack.pop() as number;
             const y2 = operandStack.pop() as number;
             const x2 = operandStack.pop() as number;
-            currentPathOps.push(`S ${transformX(x2)} ${transformY(y2)}, ${transformX(x3)} ${transformY(y3)}`);
+            const p2 = transformPoint(x2, y2);
+            const p3 = transformPoint(x3, y3);
+            currentPathOps.push(`S ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`);
           }
           break;
         }
@@ -465,9 +525,9 @@ export function interpretPostScriptToSvg(
             const x3 = operandStack.pop() as number;
             const y1 = operandStack.pop() as number;
             const x1 = operandStack.pop() as number;
-            currentPathOps.push(
-              `C ${transformX(x1)} ${transformY(y1)}, ${transformX(x3)} ${transformY(y3)}, ${transformX(x3)} ${transformY(y3)}`
-            );
+            const p1 = transformPoint(x1, y1);
+            const p3 = transformPoint(x3, y3);
+            currentPathOps.push(`C ${p1.x} ${p1.y}, ${p3.x} ${p3.y}, ${p3.x} ${p3.y}`);
           }
           break;
         }
@@ -483,19 +543,18 @@ export function interpretPostScriptToSvg(
             const cx = operandStack.pop() as number;
 
             if (r > 0) {
-              const svgCx = transformX(cx);
-              const svgCy = transformY(cy);
+              const ptCenter = transformPoint(cx, cy);
               if (Math.abs(a2 - a1) >= 350) {
                 // Full circle
-                currentPathOps.push(`M ${svgCx - r} ${svgCy} A ${r} ${r} 0 1 0 ${svgCx + r} ${svgCy} A ${r} ${r} 0 1 0 ${svgCx - r} ${svgCy}`);
+                currentPathOps.push(`M ${ptCenter.x - r} ${ptCenter.y} A ${r} ${r} 0 1 0 ${ptCenter.x + r} ${ptCenter.y} A ${r} ${r} 0 1 0 ${ptCenter.x - r} ${ptCenter.y}`);
               } else {
                 // Approximate arc
                 const rad1 = (a1 * Math.PI) / 180;
                 const rad2 = (a2 * Math.PI) / 180;
-                const startX = svgCx + r * Math.cos(rad1);
-                const startY = svgCy - r * Math.sin(rad1);
-                const endX = svgCx + r * Math.cos(rad2);
-                const endY = svgCy - r * Math.sin(rad2);
+                const startX = ptCenter.x + r * Math.cos(rad1);
+                const startY = ptCenter.y - r * Math.sin(rad1);
+                const endX = ptCenter.x + r * Math.cos(rad2);
+                const endY = ptCenter.y - r * Math.sin(rad2);
                 const largeArc = Math.abs(a2 - a1) > 180 ? 1 : 0;
                 const sweep = tok === 'arc' ? 0 : 1;
                 currentPathOps.push(`M ${startX.toFixed(2)} ${startY.toFixed(2)} A ${r} ${r} 0 ${largeArc} ${sweep} ${endX.toFixed(2)} ${endY.toFixed(2)}`);
@@ -506,17 +565,67 @@ export function interpretPostScriptToSvg(
         }
 
         case 're': {
-          // x y w h re
+          // x y w h re (supports both positive and negative width/height)
           if (operandStack.length >= 4) {
             const rh = operandStack.pop() as number;
             const rw = operandStack.pop() as number;
             const ry = operandStack.pop() as number;
             const rx = operandStack.pop() as number;
-            if (rw > 0 && rh > 0) {
-              const sx = transformX(rx);
-              const sy = transformY(ry + rh);
-              currentPathOps.push(`M ${sx} ${sy} h ${rw} v ${rh} h ${-rw} Z`);
+            if (rw !== 0 && rh !== 0) {
+              const x1 = Math.min(rx, rx + rw);
+              const x2 = Math.max(rx, rx + rw);
+              const y1 = Math.min(ry, ry + rh);
+              const y2 = Math.max(ry, ry + rh);
+              const pTL = transformPoint(x1, y2);
+              const pTR = transformPoint(x2, y2);
+              const pBR = transformPoint(x2, y1);
+              const pBL = transformPoint(x1, y1);
+              currentPathOps.push(`M ${pTL.x} ${pTL.y} L ${pTR.x} ${pTR.y} L ${pBR.x} ${pBR.y} L ${pBL.x} ${pBL.y} Z`);
             }
+          }
+          break;
+        }
+
+        // --- Transformations ---
+        case 'translate': {
+          if (operandStack.length >= 2) {
+            const ty = operandStack.pop() as number;
+            const tx = operandStack.pop() as number;
+            currentMatrix = multiplyMatrix(currentMatrix, [1, 0, 0, 1, tx, ty]);
+          }
+          break;
+        }
+
+        case 'scale': {
+          if (operandStack.length >= 2) {
+            const sy = operandStack.pop() as number;
+            const sx = operandStack.pop() as number;
+            currentMatrix = multiplyMatrix(currentMatrix, [sx, 0, 0, sy, 0, 0]);
+          }
+          break;
+        }
+
+        case 'rotate': {
+          if (operandStack.length >= 1) {
+            const deg = operandStack.pop() as number;
+            const rad = (deg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            currentMatrix = multiplyMatrix(currentMatrix, [cos, sin, -sin, cos, 0, 0]);
+          }
+          break;
+        }
+
+        case 'concat':
+        case 'cm': {
+          if (operandStack.length >= 6) {
+            const ty = operandStack.pop() as number;
+            const tx = operandStack.pop() as number;
+            const d = operandStack.pop() as number;
+            const c = operandStack.pop() as number;
+            const b = operandStack.pop() as number;
+            const a = operandStack.pop() as number;
+            currentMatrix = multiplyMatrix(currentMatrix, [a, b, c, d, tx, ty]);
           }
           break;
         }
@@ -575,6 +684,7 @@ export function interpretPostScriptToSvg(
             strokeWidth,
             lineCap: strokeLineCap,
             lineJoin: strokeLineJoin,
+            matrix: [...currentMatrix],
           });
           break;
         }
@@ -588,6 +698,9 @@ export function interpretPostScriptToSvg(
             strokeWidth = prev.strokeWidth;
             strokeLineCap = prev.lineCap;
             strokeLineJoin = prev.lineJoin;
+            if (prev.matrix) {
+              currentMatrix = [...prev.matrix];
+            }
           }
           break;
         }
@@ -627,7 +740,8 @@ ${contentBody}
  */
 export async function generateClientSideEpsPreview(
   file: File | Blob,
-  preloadedText?: string
+  preloadedText?: string,
+  options?: InterpretOptions
 ): Promise<EpsPreviewResult> {
   const filename = (file as File).name || 'vector.eps';
   let epsText = preloadedText || '';
@@ -698,7 +812,7 @@ export async function generateClientSideEpsPreview(
   }
 
   // Strategy 4: Full Client-Side PostScript Vector Interpreter
-  const interpreted = interpretPostScriptToSvg(epsText, filename);
+  const interpreted = interpretPostScriptToSvg(epsText, filename, options);
   const svgBlob = new Blob([interpreted.svg], { type: 'image/svg+xml' });
   const previewUrl = URL.createObjectURL(svgBlob);
 

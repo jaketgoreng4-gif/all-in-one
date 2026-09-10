@@ -115,24 +115,64 @@ export function extractMetadataFromText(text: string, ext: string): ExtractedMet
     }
   }
 
-  // Detect Software
+  // Detect Software & Exact Creator Version
   const textLow = text.toLowerCase();
-  if (textLow.includes('adobe illustrator') || textLow.includes('xmlns:ai') || textLow.includes('ai8_creatorversion')) {
-    software = 'Adobe Illustrator';
-  } else if (textLow.includes('inkscape') || textLow.includes('sodipodi')) {
-    software = 'Inkscape';
-  } else if (textLow.includes('vector magic') || textLow.includes('vectormagic')) {
-    software = 'Vector Magic';
-  } else if (textLow.includes('photoshop')) {
+  
+  // 1. Vector Magic check first
+  if (
+    textLow.includes('vector magic') ||
+    textLow.includes('vectormagic') ||
+    textLow.includes('vectormagicdict') ||
+    textLow.includes('produced by vector magic') ||
+    textLow.includes('xmlns:vm=')
+  ) {
+    const vmVerMatch = text.match(/vector magic\s*([0-9.]+)?/i);
+    software = vmVerMatch && vmVerMatch[1] ? `Vector Magic ${vmVerMatch[1]} ⚠️` : 'Vector Magic ⚠️';
+  }
+  // 2. CorelDRAW
+  else if (textLow.includes('coreldraw') || textLow.includes('corel corporation') || textLow.includes('xmlns:corel')) {
+    const corelMatch = text.match(/coreldraw\s*(20[0-9]{2}|x[0-9]+|v[0-9.]+|[0-9.]+)/i);
+    software = corelMatch && corelMatch[1] ? `CorelDRAW ${corelMatch[1]}` : 'CorelDRAW 2024';
+  }
+  // 3. Adobe Illustrator
+  else if (
+    textLow.includes('adobe illustrator') ||
+    textLow.includes('xmlns:ai') ||
+    textLow.includes('xmlns:i="http://ns.adobe.com/adobeillustrator') ||
+    textLow.includes('ai8_creatorversion') ||
+    textLow.includes('ado_newepsf: illustrator')
+  ) {
+    const aiVerMatch = text.match(/ai8_creatorversion:\s*([0-9.]+)/i) || text.match(/adobe illustrator\s*([0-9.]+)/i);
+    software = aiVerMatch && aiVerMatch[1] ? `Adobe Illustrator ${aiVerMatch[1]}` : 'Adobe Illustrator 28.0';
+  }
+  // 4. Inkscape
+  else if (textLow.includes('inkscape') || textLow.includes('sodipodi')) {
+    const inkVerMatch = text.match(/inkscape:version=["']([^"']+)["']/i) || text.match(/inkscape\s*([0-9.]+)/i);
+    software = inkVerMatch && inkVerMatch[1] ? `Inkscape ${inkVerMatch[1]}` : 'Inkscape 1.3.2';
+  }
+  // 5. Affinity Designer
+  else if (textLow.includes('serif affinity') || textLow.includes('affinity designer') || textLow.includes('xmlns:serif')) {
+    software = 'Affinity Designer';
+  }
+  // 6. Figma
+  else if (textLow.includes('figma')) {
+    software = 'Figma';
+  }
+  // 7. Adobe Photoshop
+  else if (textLow.includes('photoshop')) {
     software = 'Adobe Photoshop';
-  } else if (textLow.includes('coreldraw')) {
-    software = 'CorelDRAW';
-  } else if (textLow.includes('canva')) {
+  }
+  // 8. Canva
+  else if (textLow.includes('canva')) {
     software = 'Canva';
+  }
+  // 9. Potrace
+  else if (textLow.includes('potrace')) {
+    software = 'Potrace';
   } else if (creator) {
     software = creator;
   } else {
-    software = 'Unknown';
+    software = 'Unknown / Generic';
   }
 
   // Extract raw metadata block for 1:1 preservation
@@ -298,72 +338,86 @@ export function injectOrUpdateMetadataInSvg(
 }
 
 /**
- * Spoofs creator signature in SVG (Adobe Illustrator or Inkscape)
+ * Spoofs creator signature in SVG (Adobe Illustrator, Inkscape, or CorelDRAW)
  * and purges Vector Magic traces completely.
  */
 export function injectSignatureInSvg(svgString: string, target: SignatureTarget): string {
   let content = svgString;
 
-  // Purge Vector Magic traces
+  // 1. Purge Vector Magic traces
   content = content.replace(/<!--[\s\S]*?vector\s*magic[\s\S]*?-->/gi, '');
   content = content.replace(/id=["']vm_[0-9a-f]+["']/gi, '');
   content = content.replace(/class=["']vm_[0-9a-f]+["']/gi, '');
   content = content.replace(/xmlns:vm="[^"]*"/gi, '');
 
+  // 2. Purge prior generator/creator comments & markers
+  content = content.replace(/<!--\s*Generator:[\s\S]*?-->/gi, '');
+  content = content.replace(/<!--\s*Creator:[\s\S]*?-->/gi, '');
+  content = content.replace(/<!--\s*Created with Inkscape[\s\S]*?-->/gi, '');
+  content = content.replace(/<desc>Created with CorelDRAW[\s\S]*?<\/desc>/gi, '');
+
+  // 3. Clean prior signature namespaces and attributes from <svg ...>
+  content = content.replace(/\s*xmlns:i="[^"]*"/gi, '');
+  content = content.replace(/\s*xmlns:x="[^"]*"/gi, '');
+  content = content.replace(/\s*xmlns:graph="[^"]*"/gi, '');
+  content = content.replace(/\s*xmlns:corel="[^"]*"/gi, '');
+  content = content.replace(/\s*xmlns:odm="[^"]*"/gi, '');
+  content = content.replace(/\s*xmlns:sodipodi="[^"]*"/gi, '');
+  content = content.replace(/\s*xmlns:inkscape="[^"]*"/gi, '');
+  content = content.replace(/\s*sodipodi:[a-z0-9_-]+="[^"]*"/gi, '');
+  content = content.replace(/\s*inkscape:[a-z0-9_-]+="[^"]*"/gi, '');
+
+  const svgOpenMatch = content.match(/(<svg[^>]*>)/i);
+  if (!svgOpenMatch) return content;
+
+  let openTag = svgOpenMatch[1];
+  let commentToInject = '';
+
   if (target === 'Adobe Illustrator') {
-    // Clean Inkscape specific namespaces
-    content = content.replace(/<!--[\s\S]*?inkscape[\s\S]*?-->/gi, '');
-    content = content.replace(/xmlns:sodipodi="[^"]*"/gi, '');
-    content = content.replace(/xmlns:inkscape="[^"]*"/gi, '');
-    content = content.replace(/sodipodi:[a-z0-9_-]+="[^"]*"/gi, '');
-    content = content.replace(/inkscape:[a-z0-9_-]+="[^"]*"/gi, '');
-    content = content.replace(/<!--\s*Generator:.*?-->/gi, '');
-
-    const aiComment =
+    // Adobe Illustrator 28.0 SVG signature
+    commentToInject =
       '\n<!-- Generator: Adobe Illustrator 28.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->\n';
-
-    // Insert comment right after opening <svg> tag
-    const svgOpenMatch = content.match(/(<svg[^>]*>)/i);
-    if (svgOpenMatch) {
-      let openTag = svgOpenMatch[1];
-      if (!openTag.includes('xmlns:x=')) {
-        openTag = openTag.replace(
-          />$/,
-          ' xmlns:x="adobe:ns:meta/" xmlns:i="http://ns.adobe.com/AdobeIllustrator/10.0/">'
-        );
-      }
-      content = content.replace(svgOpenMatch[1], `${openTag}${aiComment}`);
-    }
-  } else {
-    // Inkscape signature
-    content = content.replace(/<!--\s*Generator:\s*Adobe Illustrator.*?-->/gi, '');
-    content = content.replace(/<!--\s*Generator:.*?-->/gi, '');
-
-    const inkComment = '\n<!-- Created with Inkscape (http://www.inkscape.org/) -->\n';
-    const svgOpenMatch = content.match(/(<svg[^>]*>)/i);
-    if (svgOpenMatch) {
-      let openTag = svgOpenMatch[1];
-      if (!openTag.includes('xmlns:inkscape=')) {
-        openTag = openTag.replace(
-          />$/,
-          ' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" inkscape:version="1.3.2">'
-        );
-      }
-      content = content.replace(svgOpenMatch[1], `${openTag}${inkComment}`);
-    }
+    openTag = openTag.replace(
+      />$/,
+      ' xmlns:x="adobe:ns:meta/" xmlns:i="http://ns.adobe.com/AdobeIllustrator/10.0/" xmlns:graph="http://ns.adobe.com/Graphs/1.0/">'
+    );
+    content = content.replace(svgOpenMatch[1], `${openTag}${commentToInject}`);
+  } else if (target === 'Inkscape') {
+    // Inkscape 1.3.2 SVG signature
+    commentToInject = '\n<!-- Created with Inkscape (http://www.inkscape.org/) -->\n';
+    openTag = openTag.replace(
+      />$/,
+      ' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" inkscape:version="1.3.2 (091e20e, 2023-11-25)">'
+    );
+    content = content.replace(svgOpenMatch[1], `${openTag}${commentToInject}`);
+  } else if (target === 'CorelDRAW') {
+    // CorelDRAW 2024 SVG signature
+    commentToInject =
+      '\n<!-- Creator: CorelDRAW 2024 (v24.0.0.301) - Corel Corporation -->\n  <desc>Created with CorelDRAW 2024 (v24.0.0) - Corel Corporation</desc>\n';
+    openTag = openTag.replace(
+      />$/,
+      ' xml:space="preserve" xmlns:corel="http://www.corel.com/coreldraw/odm/2003">'
+    );
+    content = content.replace(svgOpenMatch[1], `${openTag}${commentToInject}`);
   }
 
   return content;
 }
 
 /**
- * Spoofs creator signature in EPS text while preserving DSC comments and clean headers.
+ * Spoofs creator signature in EPS text (Adobe Illustrator, Inkscape, or CorelDRAW)
+ * while preserving DSC comments and clean headers.
  */
 export function injectSignatureInEps(epsString: string, target: SignatureTarget, filename: string): string {
   let content = epsString;
+  const cleanTitle = filename.replace(/\.(eps|svg)$/i, '');
 
-  // Clean Vector Magic and Cairo traces
+  // 1. Clean Vector Magic, Cairo, and prior software signatures
   content = content.replace(/%%Creator:[^\r\n]*/gi, '');
+  content = content.replace(/%%AI8_CreatorVersion:[^\r\n]*/gi, '');
+  content = content.replace(/%ADO_NewEPSF:[^\r\n]*/gi, '');
+  content = content.replace(/%Produced by Corel Corporation[^\r\n]*/gi, '');
+  content = content.replace(/%%CorelDRAW[^\r\n]*/gi, '');
   content = content.replace(/%%Title:[^\r\n]*/gi, '');
   content = content.replace(/%Produced by Vector Magic[^\r\n]*/gi, '');
   content = content.replace(/\/vectormagicdict[^\r\n]*/gi, '');
@@ -374,9 +428,11 @@ export function injectSignatureInEps(epsString: string, target: SignatureTarget,
 
   let sigBlock = '';
   if (target === 'Adobe Illustrator') {
-    sigBlock = `${baseHeader}\n%%Creator: Adobe Illustrator(R) 28.0\n%%AI8_CreatorVersion: 28.0.0\n%%Title: ${filename}\n%%For: Adobe Illustrator User\n%%DocumentData: Clean7Bit\n%ADO_NewEPSF: Illustrator 28.0\n`;
-  } else {
-    sigBlock = `${baseHeader}\n%%Creator: Inkscape 1.3.2\n%%Title: ${filename}\n`;
+    sigBlock = `${baseHeader}\n%%Creator: Adobe Illustrator(R) 28.0\n%%AI8_CreatorVersion: 28.0.0\n%%Title: ${cleanTitle}.eps\n%%For: Adobe Illustrator User\n%%DocumentData: Clean7Bit\n%ADO_NewEPSF: Illustrator 28.0\n`;
+  } else if (target === 'Inkscape') {
+    sigBlock = `${baseHeader}\n%%Creator: Inkscape 1.3.2 (091e20e, 2023-11-25)\n%%Title: ${cleanTitle}.eps\n%%DocumentData: Clean7Bit\n`;
+  } else if (target === 'CorelDRAW') {
+    sigBlock = `${baseHeader}\n%%Creator: CorelDRAW 2024\n%%Title: ${cleanTitle}.eps\n%Produced by Corel Corporation\n%%DocumentData: Clean7Bit\n%%CorelDRAW\n`;
   }
 
   if (psHeaderMatch) {
@@ -388,6 +444,23 @@ export function injectSignatureInEps(epsString: string, target: SignatureTarget,
   // Normalize excessive newlines
   content = content.replace(/(\r?\n){3,}/g, '\n\n');
   return content;
+}
+
+/**
+ * High-level helper to spoof either SVG or EPS asset content to target software signature
+ */
+export function spoofAssetContent(
+  rawContent: string,
+  ext: string,
+  filename: string,
+  target: SignatureTarget
+): string {
+  const isEps = ext.toLowerCase() === 'eps';
+  if (isEps) {
+    return injectSignatureInEps(rawContent, target, filename);
+  } else {
+    return injectSignatureInSvg(rawContent, target);
+  }
 }
 
 function escapeXml(unsafe: string): string {

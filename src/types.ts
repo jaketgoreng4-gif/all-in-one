@@ -1,4 +1,4 @@
-export type SignatureTarget = 'Adobe Illustrator' | 'Inkscape';
+export type SignatureTarget = 'Adobe Illustrator' | 'Inkscape' | 'CorelDRAW';
 
 export type MicrostockResolution =
   | 'Original (Tanpa Resize)'
@@ -21,6 +21,19 @@ export interface ExtractedMetadata {
   rawBlock?: string;
 }
 
+export type OriginCategory =
+  | 'Adobe Illustrator'
+  | 'CorelDRAW'
+  | 'Inkscape'
+  | 'Vector Magic'
+  | 'Affinity Designer'
+  | 'Figma'
+  | 'Canva'
+  | 'Adobe Photoshop'
+  | 'AI Generator'
+  | 'Potrace / Auto-Trace'
+  | 'Unknown / Generic';
+
 export interface FileAuditInfo {
   filename: string;
   fileSize: number;
@@ -32,6 +45,11 @@ export interface FileAuditInfo {
   metadataStatus: 'SUDAH METADATA ✅' | 'BELUM METADATA ❌';
   metadataDetails: ExtractedMetadata;
   creator: string;
+  detectedSoftware: string;
+  originCategory: OriginCategory;
+  creatorEvidence: string[];
+  microstockSafe: boolean;
+  microstockSafetyText: string;
   isVectorMagic: boolean;
   sourceAuditText: string;
   isFlaggedAiOrTrace: boolean;
@@ -60,6 +78,7 @@ export interface SvgOptimizeSettings {
   signatureTarget: SignatureTarget;
   preserveMetadataStrict: boolean;
   outputFormat?: OutputFormatChoice;
+  flipY?: boolean;
   customMetadata?: {
     title?: string;
     description?: string;
@@ -81,6 +100,35 @@ export interface EpsOptimizeSettings {
   signatureTarget: SignatureTarget;
   preserveMetadataStrict: boolean;
   outputFormat?: OutputFormatChoice;
+  flipY?: boolean;
+}
+
+export type MicrostockResolutionOption =
+  | 'Original'
+  | '4 MP (Minimum Microstock)'
+  | '6 MP'
+  | '8 MP'
+  | '10 MP'
+  | '12 MP'
+  | '15 MP'
+  | '20 MP'
+  | '25 MP'
+  | '30 MP'
+  | '40 MP'
+  | '50 MP'
+  | '100 MP'
+  | '150 MP'
+  | '200 MP'
+  | '256 MP (Ultra High)';
+
+export interface VTracerSettings {
+  colormode: 'color' | 'binary';
+  hierarchical: 'stacked' | 'cutout';
+  mode: 'spline' | 'polygon' | 'none';
+  filter_speckle: number;
+  color_precision: number;
+  path_precision: number;
+  auto_enhance: boolean;
 }
 
 export interface ProcessedResult {

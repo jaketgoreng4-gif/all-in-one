@@ -12,6 +12,12 @@ import {
   Palette,
   Eye,
   FileOutput,
+  Maximize2,
+  Minimize2,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  FlipVertical,
 } from 'lucide-react';
 import {
   EpsOptimizeSettings,
@@ -67,6 +73,10 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
   const [colorSimilarity, setColorSimilarity] = useState(10);
   const [removeBg, setRemoveBg] = useState(false);
   const [targetBgColor, setTargetBgColor] = useState('#FFFFFF');
+  const [flipY, setFlipY] = useState(false);
+  const [isModalFullScreen, setIsModalFullScreen] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [previewFlippedY, setPreviewFlippedY] = useState(false);
   const [targetMp, setTargetMp] = useState<MicrostockResolution>(
     '4 MP (~2000x2000 px) - Min. Microstock'
   );
@@ -204,6 +214,7 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
       signatureTarget,
       preserveMetadataStrict: true,
       outputFormat,
+      flipY,
     };
 
     const results: ProcessedResult[] = [];
@@ -218,7 +229,7 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
         const epsRes = await optimizeEps(current.text, settings, current.file.name);
 
         // Convert EPS to SVG intermediate for dimensions & raster export
-        let intermediateSvg = convertEpsToSvg(current.text, current.file.name);
+        let intermediateSvg = convertEpsToSvg(current.text, current.file.name, { flipY });
         if (removeBg) {
           try {
             const cleaned = await optimizeSvg(
@@ -655,6 +666,33 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
               )}
             </div>
 
+            {/* Orientasi Objek (Jangan Terbalik) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:col-span-2 bg-[#0f172a] p-3 rounded-lg border border-[#334155]">
+              <div className="flex items-center gap-2.5">
+                <FlipVertical className="w-4 h-4 text-[#818cf8]" />
+                <div>
+                  <span className="font-semibold text-[#f8fafc] text-xs block">
+                    Orientasi Output: {flipY ? 'Balik Vertikal Aktif' : 'Tetap Tegak (Normal Sesuai Objek) ✅'}
+                  </span>
+                  <span className="text-[11px] text-[#94a3b8]">
+                    Memastikan objek vektor EPS &amp; SVG tidak terbalik dan persis sesuai bentuk aslinya
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFlipY(!flipY)}
+                className={`px-3 py-1.5 rounded text-xs font-bold border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap self-start sm:self-auto ${
+                  flipY
+                    ? 'bg-[#ef4444]/20 text-[#ef4444] border-[#ef4444]/40 hover:bg-[#ef4444]/30'
+                    : 'bg-[#10b981]/20 text-[#10b981] border-[#10b981]/40 hover:bg-[#10b981]/30'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {flipY ? 'Balik Vertikal Aktif' : 'Jangan Terbalik ✅'}
+              </button>
+            </div>
+
             {/* Microstock Resolution */}
             <div className="flex flex-col gap-1.5 md:col-span-2">
               <label className="font-bold text-[#f8fafc] text-xs">
@@ -853,9 +891,16 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
 
       {/* Modal Preview */}
       {activePreview && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="bg-[#1e293b] border border-[#334155] rounded-xl max-w-2xl w-full p-6 shadow-2xl flex flex-col gap-4">
-            <div className="flex items-center justify-between border-b border-[#334155] pb-3">
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+          <div
+            className={`bg-[#1e293b] border border-[#334155] rounded-xl shadow-2xl flex flex-col transition-all duration-200 ${
+              isModalFullScreen
+                ? 'w-full h-full max-w-none max-h-none p-4 sm:p-6 gap-3'
+                : 'max-w-4xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 gap-4'
+            }`}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-[#334155] pb-3 shrink-0">
               <div className="flex items-center gap-2 truncate max-w-md">
                 <span
                   className={`px-2 py-0.5 text-xs font-mono font-bold rounded border uppercase ${getFormatBadgeStyle(
@@ -868,18 +913,48 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
                   {activePreview.outputName}
                 </h3>
               </div>
-              <button
-                onClick={() => setActivePreview(null)}
-                className="text-[#94a3b8] hover:text-white text-sm font-bold"
-              >
-                ✕ Tutup
-              </button>
+
+              {/* Action Buttons: Full Screen Toggle & Close */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsModalFullScreen(!isModalFullScreen)}
+                  className={`px-2.5 py-1 text-xs font-bold rounded border flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isModalFullScreen
+                      ? 'bg-[#818cf8] text-white border-transparent'
+                      : 'bg-[#0f172a] text-[#94a3b8] hover:text-white border-[#334155]'
+                  }`}
+                  title={isModalFullScreen ? 'Kecilkan ke Mode Jendela' : 'Buka Tampilan Penuh / Sesuai Layar'}
+                >
+                  {isModalFullScreen ? (
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5 text-[#818cf8]" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isModalFullScreen ? 'Kecilkan' : 'Sesuai Layar'}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setActivePreview(null);
+                    setIsModalFullScreen(false);
+                    setPreviewZoom(1);
+                    setPreviewFlippedY(false);
+                  }}
+                  className="px-2.5 py-1 text-xs font-bold text-[#94a3b8] hover:text-white bg-[#0f172a] hover:bg-[#334155] border border-[#334155] rounded cursor-pointer transition-colors"
+                >
+                  ✕ Tutup
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            {/* Info & View Controls */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
               <div>
                 <span className="text-xs font-bold text-[#10b981] flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4" /> Berkas Terverifikasi untuk Microstock
+                  <CheckCircle2 className="w-4 h-4" /> Berkas Terverifikasi &amp; Siap Microstock
                 </span>
                 <p className="text-xs text-[#94a3b8]">
                   Ukuran: {(activePreview.optimizedSize / 1024).toFixed(1)} KB
@@ -889,48 +964,100 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
                 </p>
               </div>
 
-              {/* Latar Belakang Checker for Visual Verification */}
-              <div className="flex items-center gap-1 bg-[#0f172a] p-1 rounded-lg border border-[#334155] self-start sm:self-auto">
-                <span className="text-[10px] text-[#94a3b8] px-1.5 font-medium">Latar:</span>
+              {/* View Tools: Background, Zoom, Flip Y */}
+              <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-auto">
+                {/* Zoom Tools */}
+                <div className="flex items-center gap-1 bg-[#0f172a] p-1 rounded-lg border border-[#334155]">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom((z) => Math.max(z - 0.25, 0.5))}
+                    className="p-1 text-[#94a3b8] hover:text-white rounded"
+                    title="Perkecil (-)"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="text-[10px] font-mono text-[#f8fafc] px-1 font-bold">
+                    {Math.round(previewZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom((z) => Math.min(z + 0.25, 3))}
+                    className="p-1 text-[#94a3b8] hover:text-white rounded"
+                    title="Perbesar (+)"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom(1)}
+                    className="p-1 text-[#94a3b8] hover:text-white rounded ml-0.5"
+                    title="Reset Zoom (100%)"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                </div>
+
+                {/* Flip Y Interactive Check */}
                 <button
                   type="button"
-                  onClick={() => setPreviewBgMode('checkerboard')}
-                  className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
-                    previewBgMode === 'checkerboard'
-                      ? 'bg-[#818cf8] text-white'
-                      : 'text-[#94a3b8] hover:text-white'
+                  onClick={() => setPreviewFlippedY(!previewFlippedY)}
+                  className={`px-2 py-1 text-[11px] font-bold rounded border flex items-center gap-1 transition-colors ${
+                    previewFlippedY
+                      ? 'bg-[#f43f5e] text-white border-transparent'
+                      : 'bg-[#0f172a] text-[#94a3b8] hover:text-white border-[#334155]'
                   }`}
+                  title="Balik Vertikal untuk memeriksa orientasi"
                 >
-                  Transparan
+                  <FlipVertical className="w-3 h-3" />
+                  <span>{previewFlippedY ? 'Flipped' : 'Tegak'}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewBgMode('dark')}
-                  className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
-                    previewBgMode === 'dark'
-                      ? 'bg-[#818cf8] text-white'
-                      : 'text-[#94a3b8] hover:text-white'
-                  }`}
-                >
-                  Gelap
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewBgMode('white')}
-                  className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
-                    previewBgMode === 'white'
-                      ? 'bg-[#818cf8] text-white'
-                      : 'text-[#94a3b8] hover:text-white'
-                  }`}
-                >
-                  Putih
-                </button>
+
+                {/* Background Checker */}
+                <div className="flex items-center gap-1 bg-[#0f172a] p-1 rounded-lg border border-[#334155]">
+                  <span className="text-[10px] text-[#94a3b8] px-1 font-medium">Latar:</span>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewBgMode('checkerboard')}
+                    className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                      previewBgMode === 'checkerboard'
+                        ? 'bg-[#818cf8] text-white'
+                        : 'text-[#94a3b8] hover:text-white'
+                    }`}
+                  >
+                    Transparan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewBgMode('dark')}
+                    className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                      previewBgMode === 'dark'
+                        ? 'bg-[#818cf8] text-white'
+                        : 'text-[#94a3b8] hover:text-white'
+                    }`}
+                  >
+                    Gelap
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewBgMode('white')}
+                    className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                      previewBgMode === 'white'
+                        ? 'bg-[#818cf8] text-white'
+                        : 'text-[#94a3b8] hover:text-white'
+                    }`}
+                  >
+                    Putih
+                  </button>
+                </div>
               </div>
             </div>
 
+            {/* Artwork Canvas Container */}
             {activePreview.previewUrl && (
               <div
-                className="w-full h-56 rounded-lg border border-[#334155] flex items-center justify-center p-2 relative overflow-hidden transition-all"
+                className={`w-full rounded-lg border border-[#334155] flex items-center justify-center relative overflow-hidden transition-all select-none ${
+                  isModalFullScreen ? 'flex-1 min-h-[50vh]' : 'h-64 sm:h-80'
+                }`}
                 style={{
                   backgroundColor:
                     previewBgMode === 'dark'
@@ -950,24 +1077,38 @@ export const EpsOptimizerTab: React.FC<EpsOptimizerTabProps> = ({
                   backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
                 }}
               >
-                <img
-                  src={activePreview.previewUrl}
-                  alt={activePreview.outputName}
-                  className="max-h-full max-w-full object-contain"
-                />
+                <div
+                  className="w-full h-full flex items-center justify-center p-3 transition-transform duration-150 ease-out"
+                  style={{
+                    transform: `scale(${previewZoom}) ${previewFlippedY ? 'scaleY(-1)' : ''}`,
+                  }}
+                >
+                  <img
+                    src={activePreview.previewUrl}
+                    alt={activePreview.outputName}
+                    className="max-h-full max-w-full object-contain filter drop-shadow-md"
+                  />
+                </div>
               </div>
             )}
 
-            {typeof activePreview.outputContent === 'string' && (
-              <div className="bg-[#0f172a] border border-[#334155] rounded-lg p-3 max-h-48 overflow-y-auto font-mono text-[11px] text-[#cbd5e1] whitespace-pre-wrap">
-                {activePreview.outputContent.slice(0, 2000) + '...'}
+            {/* PostScript / SVG Code Snippet Preview (Non-fullscreen mode) */}
+            {!isModalFullScreen && typeof activePreview.outputContent === 'string' && (
+              <div className="bg-[#0f172a] border border-[#334155] rounded-lg p-3 max-h-36 overflow-y-auto font-mono text-[11px] text-[#cbd5e1] whitespace-pre-wrap shrink-0">
+                {activePreview.outputContent.slice(0, 1500) + '...'}
               </div>
             )}
 
-            <div className="flex justify-end gap-3 pt-2">
+            {/* Modal Actions */}
+            <div className="flex items-center justify-between gap-3 pt-1 shrink-0">
+              <span className="text-[11px] text-[#94a3b8]">
+                {isModalFullScreen
+                  ? 'Mode Layar Penuh: Tekan "Kecilkan" atau "✕ Tutup" untuk kembali'
+                  : 'Gunakan tombol Sesuai Layar untuk memperbesar tampilan kanvas'}
+              </span>
               <button
                 onClick={() => downloadFile(activePreview.outputContent, activePreview.outputName)}
-                className="px-4 py-2 bg-[#818cf8] hover:bg-[#6366f1] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-2"
+                className="px-4 py-2 bg-[#818cf8] hover:bg-[#6366f1] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-2 cursor-pointer shadow-md"
               >
                 <Download className="w-4 h-4" /> Unduh Berkas Ini (.{activePreview.outputType.toUpperCase()})
               </button>
