@@ -15,6 +15,10 @@
  *   - No Content-Aware Fill: the Background layer is solid white, not inpainted.
  *   - No Photoshop "Select Subject" AI: the AI here is @imgly/background-removal
  *     (ONNX/WASM, model downloaded on first use, ~30-45 MB, then cached).
+ *     NOTE: @imgly 1.7.0 requires onnxruntime-web EXACTLY 1.21.0 — a newer
+ *     1.x breaks session creation ("_OrtGetInputOutputMetadata is not a
+ *     function") because the JS runtime no longer matches imgly's 1.21-era
+ *     WASM from its CDN. Both are pinned exactly in package.json.
  *   - No TIFF / PSD input: browsers cannot decode those reliably.
  */
 
