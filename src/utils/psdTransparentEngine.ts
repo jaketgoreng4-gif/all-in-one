@@ -14,7 +14,9 @@
  * What this does NOT do (Photoshop-only features, no browser equivalent):
  *   - No Content-Aware Fill: the Background layer is solid white, not inpainted.
  *   - No Photoshop "Select Subject" AI: the AI here is @imgly/background-removal
- *     (ONNX/WASM, model downloaded on first use, ~30-45 MB, then cached).
+ *     (ONNX/WASM, model downloaded on first use, ~80 MB, then cached).
+ *     After AI removal, isolated mask speckles are cleaned up (see
+ *     cleanIsolatedAlpha) before the 1 px defringe.
  *     NOTE: @imgly 1.7.0 requires onnxruntime-web EXACTLY 1.21.0 — a newer
  *     1.x breaks session creation ("_OrtGetInputOutputMetadata is not a
  *     function") because the JS runtime no longer matches imgly's 1.21-era
@@ -149,6 +151,100 @@ export function defringeAlpha(canvas: HTMLCanvasElement): void {
   ctx.putImageData(imgData, 0, 0);
 }
 
+/**
+ * Remove isolated AI-mask noise: speckles / splash-like blobs that are not
+ * connected to the main subject. The AI mask (especially on large photos)
+ * often leaves small disconnected alpha clusters floating around the
+ * subject; defringe alone cannot remove them because they are not on the
+ * subject's edge.
+ *
+ * Works on a downscaled copy (max 640 px side) so labelling is fast even
+ * for 17 MP images, then applies the result at full resolution: a pixel is
+ * kept only if it belongs to a connected component at least 5% as large as
+ * the largest component. Faint pixels (alpha < 30) are dropped too.
+ */
+export function cleanIsolatedAlpha(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+
+  const maxDim = 640;
+  const scale = Math.max(1, Math.max(w, h) / maxDim);
+  const dw = Math.max(1, Math.floor(w / scale));
+  const dh = Math.max(1, Math.floor(h / scale));
+
+  // Downscaled foreground mask (alpha >= 64), sampled at cell centres.
+  const fg = new Uint8Array(dw * dh);
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const sx = Math.min(w - 1, Math.floor(x * scale + scale / 2));
+      const sy = Math.min(h - 1, Math.floor(y * scale + scale / 2));
+      if (data[(sy * w + sx) * 4 + 3] >= 64) fg[y * dw + x] = 1;
+    }
+  }
+
+  // Label 4-connected components with an iterative flood fill.
+  const labels = new Int32Array(dw * dh).fill(-1);
+  const sizes: number[] = [];
+  const stack: number[] = [];
+  for (let i = 0; i < dw * dh; i++) {
+    if (!fg[i] || labels[i] !== -1) continue;
+    const id = sizes.length;
+    let size = 0;
+    stack.push(i);
+    labels[i] = id;
+    while (stack.length > 0) {
+      const cur = stack.pop() as number;
+      size++;
+      const cx = cur % dw;
+      const cy = Math.floor(cur / dw);
+      if (cx > 0 && fg[cur - 1] && labels[cur - 1] === -1) {
+        labels[cur - 1] = id;
+        stack.push(cur - 1);
+      }
+      if (cx < dw - 1 && fg[cur + 1] && labels[cur + 1] === -1) {
+        labels[cur + 1] = id;
+        stack.push(cur + 1);
+      }
+      if (cy > 0 && fg[cur - dw] && labels[cur - dw] === -1) {
+        labels[cur - dw] = id;
+        stack.push(cur - dw);
+      }
+      if (cy < dh - 1 && fg[cur + dw] && labels[cur + dw] === -1) {
+        labels[cur + dw] = id;
+        stack.push(cur + dw);
+      }
+    }
+    sizes.push(size);
+  }
+  if (sizes.length === 0) return;
+  const largest = Math.max(...sizes);
+  const keepMin = Math.max(1, largest * 0.05);
+  const keep = new Uint8Array(sizes.length);
+  for (let i = 0; i < sizes.length; i++) {
+    if (sizes[i] >= keepMin) keep[i] = 1;
+  }
+
+  // Apply at full resolution.
+  for (let y = 0; y < h; y++) {
+    const cy = Math.min(dh - 1, Math.floor(y / scale));
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      if (data[p + 3] < 30) {
+        data[p + 3] = 0;
+        continue;
+      }
+      const cx = Math.min(dw - 1, Math.floor(x / scale));
+      const id = labels[cy * dw + cx];
+      if (id === -1 || !keep[id]) data[p + 3] = 0;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
 function resizeCanvas(
   src: HTMLCanvasElement,
   targetW: number,
@@ -173,11 +269,12 @@ async function removeBackgroundAi(
   // must not land in the main bundle.
   const { removeBackground } = await import('@imgly/background-removal');
   const blob = await removeBackground(file, {
-    // isnet_quint8 (~40 MB) instead of the default isnet_fp16 (~80 MB):
-    // half the first-run download, so it is far less likely to stall on a
-    // slow connection. Quality is slightly lower than fp16, still fine
-    // for product shots; the white-colour fallback remains available.
-    model: 'isnet_quint8',
+    // isnet_fp16 (~80 MB, the library default): the cleaner mask. The
+    // smaller isnet_quint8 (~40 MB) was tried first because it downloads
+    // faster, but on real product photos its mask left noisy speckles /
+    // splash-like blobs around the subject. The larger download is worth
+    // it for a clean cutout; it is cached after the first use.
+    model: 'isnet_fp16',
     output: { format: 'image/png', quality: 1 },
     progress: onProgress
       ? (key, current, total) => onProgress(key, current, total)
@@ -294,7 +391,9 @@ export async function processImageToPsdJpg(
     subjectCanvas = await removeBackgroundColour(file);
   }
 
-  // 3. Defringe 1 px.
+  // 3. Clean up AI-mask noise, then defringe 1 px.
+  // Only for the AI path: the colour fallback has no such speckles.
+  if (method === 'ai') cleanIsolatedAlpha(subjectCanvas);
   if (settings.defringe) defringeAlpha(subjectCanvas);
 
   // 4. Resize to Magnific (upscale only).

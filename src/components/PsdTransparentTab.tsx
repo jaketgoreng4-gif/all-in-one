@@ -277,7 +277,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               <span>
                 <strong>AI Deteksi Subjek</strong>
                 <span className="block text-[11px] text-[#94a3b8]">
-                  Model diunduh sekali saat pertama dipakai (~30–45 MB), lalu tersimpan di cache
+                  Model diunduh sekali saat pertama dipakai (~80 MB), lalu tersimpan di cache
                   browser. Kalau gagal, otomatis fallback ke hapus warna putih.
                 </span>
               </span>
