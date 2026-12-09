@@ -47,6 +47,15 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
 
   const [method, setMethod] = useState<PsdRemovalMethod>('ai');
   const [defringe, setDefringe] = useState(true);
+  // Output formats the user wants per image — all on by default.
+  const [outputPsd, setOutputPsd] = useState(true);
+  const [outputJpg, setOutputJpg] = useState(true);
+  const [outputPng, setOutputPng] = useState(true);
+  const selectedFormats = [
+    ...(outputPsd ? ['PSD'] : []),
+    ...(outputJpg ? ['JPG'] : []),
+    ...(outputPng ? ['PNG'] : []),
+  ];
 
   const handleFileUpload = (fileList: FileList | null) => {
     if (!fileList) return;
@@ -97,6 +106,10 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
 
   const runConversion = async (items: BatchItem[]) => {
     if (items.length === 0) return;
+    if (selectedFormats.length === 0) {
+      setStatusText('Pilih minimal satu format output (PSD / JPG / PNG).');
+      return;
+    }
     setIsProcessing(true);
     setProgress(0);
     setSummaryReport(null);
@@ -154,7 +167,28 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             dimensions: { width: res.width, height: res.height },
             title: `${res.width}×${res.height} px • ${res.megapixels} MP${methodNote}`,
           };
-          return [psdResult, jpgResult];
+          const pngResult: ProcessedResult = {
+            id: `${item.id}-png`,
+            originalName: item.file.name,
+            outputName: `${baseName}.png`,
+            outputContent: res.pngBlob,
+            outputType: 'png',
+            originalSize: item.file.size,
+            optimizedSize: res.pngBlob.size,
+            compressionRatio: 0,
+            success: true,
+            previewUrl: res.previewUrl,
+            metadataPreserved: false,
+            detectedKeywordsCount: 0,
+            dimensions: { width: res.width, height: res.height },
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${methodNote}`,
+          };
+          // Only the formats the user ticked in Settings.
+          return [
+            ...(outputPsd ? [psdResult] : []),
+            ...(outputJpg ? [jpgResult] : []),
+            ...(outputPng ? [pngResult] : []),
+          ];
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           return {
@@ -191,8 +225,8 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
       const kept = prev.filter((r) => !retriedNames.has(r.originalName));
       return [...kept, ...summary.results];
     });
-    const firstPsd = summary.results.find((r) => r.success && r.outputType === 'psd');
-    if (firstPsd) setActivePreview(firstPsd);
+    const firstResult = summary.results.find((r) => r.success);
+    if (firstResult) setActivePreview(firstResult);
     setSummaryReport(summary);
 
     const succeededNames = new Set(
@@ -207,9 +241,13 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
     downloadZipArchive(processedResults, 'psd_transparan_magnific.zip');
   };
 
-  // Group PSD + JPG results per input file for display.
-  const groupedResults: { originalName: string; psd?: ProcessedResult; jpg?: ProcessedResult }[] =
-    [];
+  // Group PSD + JPG + PNG results per input file for display.
+  const groupedResults: {
+    originalName: string;
+    psd?: ProcessedResult;
+    jpg?: ProcessedResult;
+    png?: ProcessedResult;
+  }[] = [];
   for (const r of processedResults) {
     if (!r.success) continue;
     let group = groupedResults.find((g) => g.originalName === r.originalName);
@@ -219,6 +257,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
     }
     if (r.outputType === 'psd') group.psd = r;
     if (r.outputType === 'jpg') group.jpg = r;
+    if (r.outputType === 'png') group.png = r;
   }
 
   return (
@@ -236,7 +275,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
           <div>
             <h3 className="font-bold text-sm text-[#f8fafc]">1. Masukkan Gambar (JPG / PNG / WebP)</h3>
             <p className="text-xs text-[#94a3b8] mt-1">
-              Bisa Drag &amp; Drop banyak file sekaligus. Keluar PSD + JPG siap Magnific.
+              Bisa Drag &amp; Drop banyak file sekaligus. Keluar PSD + JPG + PNG siap Magnific.
             </p>
           </div>
           <input
@@ -299,6 +338,52 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             </label>
           </div>
 
+          <div className="flex flex-col gap-2 border-t border-[#334155] pt-3">
+            <span className="text-xs text-[#f8fafc] font-semibold">Format Output:</span>
+            <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+              <input
+                type="checkbox"
+                checked={outputPsd}
+                onChange={(e) => setOutputPsd(e.target.checked)}
+                className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>
+                <strong>PSD</strong>
+                <span className="block text-[11px] text-[#94a3b8]">
+                  2 layer: Objek transparan + Background putih tersembunyi.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+              <input
+                type="checkbox"
+                checked={outputJpg}
+                onChange={(e) => setOutputJpg(e.target.checked)}
+                className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>
+                <strong>JPG</strong>
+                <span className="block text-[11px] text-[#94a3b8]">
+                  Latar putih, kualitas 0,95. Untuk upload Magnific.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+              <input
+                type="checkbox"
+                checked={outputPng}
+                onChange={(e) => setOutputPng(e.target.checked)}
+                className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>
+                <strong>PNG</strong>
+                <span className="block text-[11px] text-[#94a3b8]">
+                  Transparan, ukuran penuh Magnific. Untuk dipakai di desain / marketplace lain.
+                </span>
+              </span>
+            </label>
+          </div>
+
           <label className="flex items-center gap-2 cursor-pointer text-xs text-[#f8fafc] border-t border-[#334155] pt-3">
             <input
               type="checkbox"
@@ -313,7 +398,8 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             <p>
               Output: PSD 2 layer — <strong className="text-[#f8fafc]">Objek</strong> (transparan,
               terlihat) + <strong className="text-[#f8fafc]">Background</strong> (putih solid,
-              tersembunyi) — dan JPG latar putih kualitas 0,95.
+              tersembunyi) — JPG latar putih kualitas 0,95 — dan PNG transparan ukuran penuh.
+              Centang format yang diinginkan di atas.
             </p>
             <p className="mt-1">
               Ukuran Magnific: min {MAGNIFIC_MIN_SIDE} px per sisi &amp; min{' '}
@@ -399,7 +485,9 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
           }`}
         >
           <Sparkles className="w-4 h-4" />
-          {isProcessing ? `Memproses (${progress}%)...` : `BUAT PSD + JPG (${files.length} Gambar)`}
+          {isProcessing
+            ? `Memproses (${progress}%)...`
+            : `BUAT ${selectedFormats.join(' + ') || 'OUTPUT'} (${files.length} Gambar)`}
         </button>
 
         {failedItems.length > 0 && !isProcessing && (
@@ -450,10 +538,10 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
           <div>
             <h3 className="text-sm font-bold text-[#f8fafc] flex items-center gap-2">
               <FileCheck className="w-4 h-4 text-[#0ea5e9]" />
-              HASIL PSD + JPG ({groupedResults.length})
+              HASIL PSD + JPG + PNG ({groupedResults.length})
             </h3>
             <p className="text-xs text-[#94a3b8] mt-0.5">
-              PSD transparan 2 layer &amp; JPG latar putih, standar Magnific
+              PSD transparan 2 layer, JPG latar putih &amp; PNG transparan, standar Magnific
             </p>
           </div>
           {processedResults.length > 0 && (
@@ -469,16 +557,16 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
         {groupedResults.length === 0 ? (
           <div className="bg-[#1e293b] border border-[#334155] rounded-xl p-12 text-center flex flex-col items-center justify-center gap-3 min-h-[360px]">
             <Layers className="w-10 h-10 text-[#475569]" />
-            <h4 className="text-sm font-bold text-[#94a3b8]">Belum Ada Hasil PSD / JPG</h4>
+            <h4 className="text-sm font-bold text-[#94a3b8]">Belum Ada Hasil</h4>
             <p className="text-xs text-[#64748b] max-w-sm">
-              Tambahkan gambar di sebelah kiri, lalu klik “BUAT PSD + JPG”. Setiap gambar
-              menghasilkan satu file .psd dan satu file .jpg.
+              Tambahkan gambar di sebelah kiri, pilih format output (PSD / JPG / PNG), lalu klik
+              tombol buat. Setiap gambar menghasilkan file sesuai format yang dicentang.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {groupedResults.map((group) => {
-              const preview = group.psd || group.jpg;
+              const preview = group.psd || group.jpg || group.png;
               return (
                 <div
                   key={group.originalName}
@@ -525,7 +613,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
                     <p className="text-[10px] text-[#94a3b8] font-mono break-words">{preview.title}</p>
                   )}
 
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-2 pt-1 flex-wrap">
                     {group.psd && (
                       <button
                         onClick={() =>
@@ -544,6 +632,16 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
                         className="flex-1 py-1.5 bg-[#334155] hover:bg-[#10b981] text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" /> Unduh .JPG
+                      </button>
+                    )}
+                    {group.png && (
+                      <button
+                        onClick={() =>
+                          downloadFile(group.png!.outputContent as Blob, group.png!.outputName)
+                        }
+                        className="flex-1 py-1.5 bg-[#334155] hover:bg-[#8b5cf6] text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Unduh .PNG
                       </button>
                     )}
                   </div>

@@ -36,6 +36,8 @@ export interface PsdTransparentSettings {
 export interface PsdJpgResult {
   psdBlob: Blob;
   jpgBlob: Blob;
+  /** Transparent subject as a full-size PNG (same Magnific dimensions). */
+  pngBlob: Blob;
   /** Object URL of the transparent subject (PNG) for the checkerboard preview. */
   previewUrl: string;
   width: number;
@@ -417,13 +419,14 @@ export async function processImageToPsdJpg(
   jpgCtx.drawImage(resizedSubject, 0, 0);
   const jpgBlob = await canvasToBlob(jpgCanvas, 'image/jpeg', jpgQuality);
 
-  // Preview: transparent subject as PNG.
+  // Transparent PNG (full Magnific size) — also used for the preview.
   const previewBlob = await canvasToBlob(resizedSubject, 'image/png');
   const previewUrl = URL.createObjectURL(previewBlob);
 
   return {
     psdBlob,
     jpgBlob,
+    pngBlob: previewBlob,
     previewUrl,
     width,
     height,
