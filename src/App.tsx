@@ -10,6 +10,7 @@ import { SvgResizeTab } from './components/SvgResizeTab';
 import { SvgOptimizerTab } from './components/SvgOptimizerTab';
 import { InspectorTab } from './components/InspectorTab';
 import { MetadataGuardianTab } from './components/MetadataGuardianTab';
+import { PasswordGate } from './components/PasswordGate';
 import { SignatureTarget } from './types';
 import {
   Palette,
@@ -127,6 +128,7 @@ export default function App() {
   ];
 
   return (
+    <PasswordGate>
     <div className="min-h-screen bg-[#0B132B] text-[#EAF2F8] flex flex-col font-sans selection:bg-[#5BC0BE] selection:text-[#0B132B]">
       {/* App Header */}
       <Header
@@ -266,5 +268,6 @@ export default function App() {
         </div>
       </footer>
     </div>
+    </PasswordGate>
   );
 }
