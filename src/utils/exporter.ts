@@ -15,6 +15,7 @@ export function downloadFile(content: string | Blob, filename: string, mimeType?
       else if (lower.endsWith('.eps')) resolvedMime = 'application/postscript';
       else if (lower.endsWith('.png')) resolvedMime = 'image/png';
       else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) resolvedMime = 'image/jpeg';
+      else if (lower.endsWith('.psd')) resolvedMime = 'image/vnd.adobe.photoshop';
       else if (lower.endsWith('.zip')) resolvedMime = 'application/zip';
       else resolvedMime = 'application/octet-stream';
     }

@@ -136,7 +136,7 @@ export interface ProcessedResult {
   originalName: string;
   outputName: string;
   outputContent: string | Blob;
-  outputType: 'svg' | 'eps' | 'png' | 'jpg';
+  outputType: 'svg' | 'eps' | 'png' | 'jpg' | 'psd';
   originalSize: number;
   optimizedSize: number;
   compressionRatio: number;

@@ -31,7 +31,10 @@ export interface BatchSummary {
  */
 export async function runSafeBatch<T>(
   items: BatchItem<T>[],
-  processFn: (item: BatchItem<T>, index: number) => Promise<ProcessedResult>,
+  processFn: (
+    item: BatchItem<T>,
+    index: number
+  ) => Promise<ProcessedResult | ProcessedResult[]>,
   options: {
     concurrency?: number;
     outputDir?: FileSystemDirectoryHandle | null;
@@ -69,14 +72,16 @@ export async function runSafeBatch<T>(
 
       try {
         const res = await processFn(item, actualIndex);
-        if (res.success) {
+        // A processor may return several results for one input (e.g. PSD + JPG).
+        const resList = Array.isArray(res) ? res : [res];
+        if (resList.length > 0 && resList.every((r) => r.success)) {
           successCount++;
-          results.push(res);
         } else {
           failCount++;
-          errorLog.push(`- ${item.file.name}: ${res.error || 'Gagal diproses'}`);
-          results.push(res);
+          const firstErr = resList.find((r) => !r.success);
+          errorLog.push(`- ${item.file.name}: ${firstErr?.error || 'Gagal diproses'}`);
         }
+        results.push(...resList);
       } catch (err: unknown) {
         failCount++;
         const msg = err instanceof Error ? err.message : String(err);

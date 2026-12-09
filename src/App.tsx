@@ -4,6 +4,7 @@ import { EpsToSvgTab } from './components/EpsToSvgTab';
 import { EpsOptimizerTab } from './components/EpsOptimizerTab';
 import { ImageTracerTab } from './components/ImageTracerTab';
 import { BgRemoverTab } from './components/BgRemoverTab';
+import { PsdTransparentTab } from './components/PsdTransparentTab';
 import { SvgToEpsTab } from './components/SvgToEpsTab';
 import { EpsResizeTab } from './components/EpsResizeTab';
 import { SvgResizeTab } from './components/SvgResizeTab';
@@ -23,6 +24,7 @@ import {
   Search,
   ShieldCheck,
   CheckCircle,
+  Layers,
 } from 'lucide-react';
 
 type ActiveTab =
@@ -30,6 +32,7 @@ type ActiveTab =
   | 'eps-to-svg'
   | 'image-tracer'
   | 'bg-remover'
+  | 'psd-transparent'
   | 'svg-to-eps'
   | 'eps-resize'
   | 'svg-resize'
@@ -81,6 +84,14 @@ export default function App() {
       color: 'text-[#a855f7]',
       activeBg: 'bg-[#8338EC]',
       badge: 'Deep Scan',
+    },
+    {
+      id: 'psd-transparent',
+      label: 'PSD Transparan',
+      icon: <Layers className="w-4 h-4" />,
+      color: 'text-[#38bdf8]',
+      activeBg: 'bg-[#0ea5e9]',
+      badge: 'Magnific',
     },
     {
       id: 'svg-to-eps',
@@ -201,6 +212,13 @@ export default function App() {
 
           {activeTab === 'bg-remover' && (
             <BgRemoverTab
+              outputDir={outputDir}
+              onSelectOutputDir={setOutputDir}
+            />
+          )}
+
+          {activeTab === 'psd-transparent' && (
+            <PsdTransparentTab
               outputDir={outputDir}
               onSelectOutputDir={setOutputDir}
             />
