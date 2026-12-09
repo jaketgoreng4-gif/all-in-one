@@ -169,6 +169,11 @@ async function removeBackgroundAi(
   // must not land in the main bundle.
   const { removeBackground } = await import('@imgly/background-removal');
   const blob = await removeBackground(file, {
+    // isnet_quint8 (~40 MB) instead of the default isnet_fp16 (~80 MB):
+    // half the first-run download, so it is far less likely to stall on a
+    // slow connection. Quality is slightly lower than fp16, still fine
+    // for product shots; the white-colour fallback remains available.
+    model: 'isnet_quint8',
     output: { format: 'image/png', quality: 1 },
     progress: onProgress
       ? (key, current, total) => onProgress(key, current, total)
