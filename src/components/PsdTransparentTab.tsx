@@ -9,11 +9,15 @@ import {
   FolderArchive,
   Sparkles,
   AlertTriangle,
+  Type,
 } from 'lucide-react';
 import { ProcessedResult } from '../types';
 import {
   processImageToPsdJpg,
   PsdRemovalMethod,
+  PsdTextFont,
+  PsdTextPosition,
+  PsdTextAlignment,
   MAGNIFIC_MIN_SIDE,
   MAGNIFIC_MIN_AREA,
 } from '../utils/psdTransparentEngine';
@@ -56,6 +60,18 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
     ...(outputJpg ? ['JPG'] : []),
     ...(outputPng ? ['PNG'] : []),
   ];
+
+  // Additional editable text layer for the PSD (a real Photoshop type
+  // layer the buyer can double-click and retype).
+  const [textEnabled, setTextEnabled] = useState(true);
+  const [textValue, setTextValue] = useState('Your Text Here');
+  const [textFont, setTextFont] = useState<PsdTextFont>('arial');
+  const [textSizePercent, setTextSizePercent] = useState(6);
+  const [textBold, setTextBold] = useState(true);
+  const [textColor, setTextColor] = useState('#111111');
+  const [textPosition, setTextPosition] = useState<PsdTextPosition>('bottom');
+  const [textAlignment, setTextAlignment] = useState<PsdTextAlignment>('center');
+  const [textInRaster, setTextInRaster] = useState(true);
 
   const handleFileUpload = (fileList: FileList | null) => {
     if (!fileList) return;
@@ -122,7 +138,22 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
         try {
           const res = await processImageToPsdJpg(
             item.file,
-            { method, defringe, jpgQuality: 0.95 },
+            {
+              method,
+              defringe,
+              jpgQuality: 0.95,
+              editableText: {
+                enabled: textEnabled,
+                text: textValue,
+                font: textFont,
+                fontSizePercent: textSizePercent,
+                bold: textBold,
+                color: textColor,
+                position: textPosition,
+                alignment: textAlignment,
+                includeInRaster: textInRaster,
+              },
+            },
             (key, current, total) => {
               if (total > 0) {
                 setStatusText(
@@ -135,6 +166,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             res.method === 'warna-putih' && method === 'ai'
               ? ` (AI gagal — fallback warna putih: ${res.aiFallbackReason || ''})`
               : '';
+          const textNote = res.hasEditableText ? ' • Editable Text di PSD' : '';
           const psdResult: ProcessedResult = {
             id: `${item.id}-psd`,
             originalName: item.file.name,
@@ -149,7 +181,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             metadataPreserved: false,
             detectedKeywordsCount: 0,
             dimensions: { width: res.width, height: res.height },
-            title: `${res.width}×${res.height} px • ${res.megapixels} MP${methodNote}`,
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${methodNote}`,
           };
           const jpgResult: ProcessedResult = {
             id: `${item.id}-jpg`,
@@ -165,7 +197,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             metadataPreserved: false,
             detectedKeywordsCount: 0,
             dimensions: { width: res.width, height: res.height },
-            title: `${res.width}×${res.height} px • ${res.megapixels} MP${methodNote}`,
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${methodNote}`,
           };
           const pngResult: ProcessedResult = {
             id: `${item.id}-png`,
@@ -181,7 +213,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             metadataPreserved: false,
             detectedKeywordsCount: 0,
             dimensions: { width: res.width, height: res.height },
-            title: `${res.width}×${res.height} px • ${res.megapixels} MP${methodNote}`,
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${methodNote}`,
           };
           // Only the formats the user ticked in Settings.
           return [
@@ -350,7 +382,8 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               <span>
                 <strong>PSD</strong>
                 <span className="block text-[11px] text-[#94a3b8]">
-                  2 layer: Objek transparan + Background putih tersembunyi.
+                  Layer Editable Text (kalau diaktifkan) + Objek transparan + Background
+                  putih tersembunyi.
                 </span>
               </span>
             </label>
@@ -384,6 +417,138 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             </label>
           </div>
 
+          <div className="flex flex-col gap-2 border-t border-[#334155] pt-3">
+            <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+              <input
+                type="checkbox"
+                checked={textEnabled}
+                onChange={(e) => setTextEnabled(e.target.checked)}
+                className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>
+                <strong className="flex items-center gap-1.5">
+                  <Type className="w-3.5 h-3.5 text-[#0ea5e9]" /> Editable Text di PSD
+                </strong>
+                <span className="block text-[11px] text-[#94a3b8]">
+                  Tambahan teks sebagai layer teks asli Photoshop — pembeli bisa klik dua
+                  kali ikon T lalu mengganti tulisannya. Hilangkan centang kalau tidak mau
+                  ada teks.
+                </span>
+              </span>
+            </label>
+
+            {textEnabled && (
+              <div className="flex flex-col gap-2 pl-6">
+                <textarea
+                  value={textValue}
+                  onChange={(e) => setTextValue(e.target.value)}
+                  rows={2}
+                  placeholder="Your Text Here"
+                  className="w-full bg-[#0f172a] border border-[#334155] rounded-lg text-xs p-2.5 text-[#f8fafc] outline-none focus:border-[#0ea5e9] placeholder-[#475569] resize-y"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                    Font
+                    <select
+                      value={textFont}
+                      onChange={(e) => setTextFont(e.target.value as PsdTextFont)}
+                      className="bg-[#0f172a] border border-[#334155] rounded-lg text-xs p-2 text-[#f8fafc] outline-none focus:border-[#0ea5e9] cursor-pointer"
+                    >
+                      <option value="arial">Arial</option>
+                      <option value="times">Times New Roman</option>
+                      <option value="georgia">Georgia</option>
+                      <option value="verdana">Verdana</option>
+                      <option value="impact">Impact</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                    Posisi
+                    <select
+                      value={textPosition}
+                      onChange={(e) => setTextPosition(e.target.value as PsdTextPosition)}
+                      className="bg-[#0f172a] border border-[#334155] rounded-lg text-xs p-2 text-[#f8fafc] outline-none focus:border-[#0ea5e9] cursor-pointer"
+                    >
+                      <option value="top">Atas</option>
+                      <option value="center">Tengah</option>
+                      <option value="bottom">Bawah</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                    Rata
+                    <select
+                      value={textAlignment}
+                      onChange={(e) => setTextAlignment(e.target.value as PsdTextAlignment)}
+                      className="bg-[#0f172a] border border-[#334155] rounded-lg text-xs p-2 text-[#f8fafc] outline-none focus:border-[#0ea5e9] cursor-pointer"
+                    >
+                      <option value="left">Kiri</option>
+                      <option value="center">Tengah</option>
+                      <option value="right">Kanan</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                    Warna
+                    <span className="flex items-center gap-2 bg-[#0f172a] border border-[#334155] rounded-lg p-1.5">
+                      <input
+                        type="color"
+                        value={textColor}
+                        onChange={(e) => setTextColor(e.target.value)}
+                        className="w-8 h-6 bg-transparent cursor-pointer"
+                      />
+                      <span className="font-mono text-[11px] text-[#f8fafc] uppercase">
+                        {textColor}
+                      </span>
+                    </span>
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                  Ukuran teks: {textSizePercent}% lebar gambar
+                  <input
+                    type="range"
+                    min={2}
+                    max={15}
+                    step={0.5}
+                    value={textSizePercent}
+                    onChange={(e) => setTextSizePercent(Number(e.target.value))}
+                    className="w-full accent-[#0ea5e9] cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer text-xs text-[#f8fafc]">
+                  <input
+                    type="checkbox"
+                    checked={textBold}
+                    onChange={(e) => setTextBold(e.target.checked)}
+                    className="rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+                  />
+                  <span>Tebal (Bold)</span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+                  <input
+                    type="checkbox"
+                    checked={textInRaster}
+                    onChange={(e) => setTextInRaster(e.target.checked)}
+                    className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+                  />
+                  <span>
+                    Tampilkan juga di JPG &amp; PNG
+                    <span className="block text-[11px] text-[#94a3b8]">
+                      Kalau tidak dicentang, teks hanya ada di PSD dan JPG/PNG bersih
+                      tanpa teks.
+                    </span>
+                  </span>
+                </label>
+                {!outputPsd && (
+                  <p className="text-[11px] text-[#f59e0b] flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Format PSD tidak dicentang — editable text tidak akan keluar.
+                      Centang PSD di Format Output.
+                    </span>
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           <label className="flex items-center gap-2 cursor-pointer text-xs text-[#f8fafc] border-t border-[#334155] pt-3">
             <input
               type="checkbox"
@@ -396,10 +561,11 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
 
           <div className="text-[11px] text-[#94a3b8] leading-relaxed border-t border-[#334155] pt-3">
             <p>
-              Output: PSD 2 layer — <strong className="text-[#f8fafc]">Objek</strong> (transparan,
-              terlihat) + <strong className="text-[#f8fafc]">Background</strong> (putih solid,
-              tersembunyi) — JPG latar putih kualitas 0,95 — dan PNG transparan ukuran penuh.
-              Centang format yang diinginkan di atas.
+              Output: PSD — <strong className="text-[#f8fafc]">Editable Text</strong> (layer teks
+              asli, bisa diedit di Photoshop) + <strong className="text-[#f8fafc]">Objek</strong>{' '}
+              (transparan, terlihat) + <strong className="text-[#f8fafc]">Background</strong>{' '}
+              (putih solid, tersembunyi) — JPG latar putih kualitas 0,95 — dan PNG transparan
+              ukuran penuh. Centang format yang diinginkan di atas.
             </p>
             <p className="mt-1">
               Ukuran Magnific: min {MAGNIFIC_MIN_SIDE} px per sisi &amp; min{' '}
@@ -541,7 +707,8 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               HASIL PSD + JPG + PNG ({groupedResults.length})
             </h3>
             <p className="text-xs text-[#94a3b8] mt-0.5">
-              PSD transparan 2 layer, JPG latar putih &amp; PNG transparan, standar Magnific
+              PSD transparan + Editable Text, JPG latar putih &amp; PNG transparan, standar
+              Magnific
             </p>
           </div>
           {processedResults.length > 0 && (

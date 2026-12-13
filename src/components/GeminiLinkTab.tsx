@@ -34,6 +34,12 @@ const GEMINI_LINKS: GeminiLink[] = [
     defaultUrl: 'https://share.gemini.google/5We5fNAQsljj',
     storageKey: 'hama-gemini-generate-url-2',
   },
+  {
+    id: 'gemini-3',
+    label: 'Gemini Generate 3',
+    defaultUrl: 'https://share.gemini.google/aMybogxHiPtN',
+    storageKey: 'hama-gemini-generate-url-3',
+  },
 ];
 
 const GeminiLinkCard: React.FC<{ link: GeminiLink }> = ({ link }) => {
@@ -157,7 +163,7 @@ const GeminiLinkCard: React.FC<{ link: GeminiLink }> = ({ link }) => {
 
 export const GeminiLinkTab: React.FC = () => {
   return (
-    <div className="max-w-4xl mx-auto flex flex-col gap-4">
+    <div className="max-w-6xl mx-auto flex flex-col gap-4">
       <div className="text-center flex flex-col gap-1">
         <h3 className="font-bold text-base text-[#f8fafc]">Gemini Generate</h3>
         <p className="text-xs text-[#94a3b8] leading-relaxed max-w-2xl mx-auto">
@@ -168,7 +174,7 @@ export const GeminiLinkTab: React.FC = () => {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {GEMINI_LINKS.map((link) => (
           <GeminiLinkCard key={link.id} link={link} />
         ))}
