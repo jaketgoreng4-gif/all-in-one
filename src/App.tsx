@@ -5,6 +5,7 @@ import { EpsOptimizerTab } from './components/EpsOptimizerTab';
 import { ImageTracerTab } from './components/ImageTracerTab';
 import { BgRemoverTab } from './components/BgRemoverTab';
 import { PsdTransparentTab } from './components/PsdTransparentTab';
+import { GeminiLinkTab } from './components/GeminiLinkTab';
 import { SvgToEpsTab } from './components/SvgToEpsTab';
 import { EpsResizeTab } from './components/EpsResizeTab';
 import { SvgResizeTab } from './components/SvgResizeTab';
@@ -25,6 +26,7 @@ import {
   ShieldCheck,
   CheckCircle,
   Layers,
+  Wand2,
 } from 'lucide-react';
 
 type ActiveTab =
@@ -33,6 +35,7 @@ type ActiveTab =
   | 'image-tracer'
   | 'bg-remover'
   | 'psd-transparent'
+  | 'gemini-generate'
   | 'svg-to-eps'
   | 'eps-resize'
   | 'svg-resize'
@@ -92,6 +95,14 @@ export default function App() {
       color: 'text-[#38bdf8]',
       activeBg: 'bg-[#0ea5e9]',
       badge: 'Magnific',
+    },
+    {
+      id: 'gemini-generate',
+      label: 'Gemini Generate',
+      icon: <Wand2 className="w-4 h-4" />,
+      color: 'text-[#10b981]',
+      activeBg: 'bg-[#059669]',
+      badge: 'Gemini',
     },
     {
       id: 'svg-to-eps',
@@ -223,6 +234,8 @@ export default function App() {
               onSelectOutputDir={setOutputDir}
             />
           )}
+
+          {activeTab === 'gemini-generate' && <GeminiLinkTab />}
 
           {activeTab === 'svg-to-eps' && (
             <SvgToEpsTab
