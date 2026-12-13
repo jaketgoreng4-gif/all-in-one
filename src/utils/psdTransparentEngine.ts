@@ -2,18 +2,24 @@
  * PSD Transparan Engine — port of the Photoshop ExtendScript
  * "SCRIPT_PSD_TRANSPARENT_PUTIH.js" to a pure browser workflow.
  *
- * Per input image:
- *   1. Remove the background (AI subject detection, or white-colour fallback).
- *   2. Defringe the alpha mask by 1 px.
- *   3. Resize to the Magnific standard: >= 2050 px per side and >= 4.2 MP
- *      (upscale only, high-quality canvas smoothing).
- *   4. Build a layered PSD: optional "Editable Text" (a real Photoshop
- *      type layer, visible, on top) + "Objek" (transparent subject,
- *      visible) + "Background" (solid white, hidden, below) — RGB 8-bit,
- *      no PSB. The text layer also carries a raster preview of the text
- *      so the file displays correctly before Photoshop re-renders it.
- *   5. Build a white-background JPG at quality 0.95 (and a transparent
- *      PNG), optionally with the same text drawn in.
+ * Per input image, one of three modes:
+ *   - 'remove-background': remove the background (AI subject detection, or
+ *     white-colour fallback), defringe 1 px, "Objek" transparent layer +
+ *     solid-white "Background" hidden below.
+ *   - 'editable-text-only': keep the original image whole as the "Gambar"
+ *     layer — the background is NOT removed — and only add the text.
+ *   - 'blank-space': a blank canvas (white or transparent "Blank Space"
+ *     layer) with only the text; the input image only sets the size.
+ *   In the first two modes an extra blank strip can be added above or
+ *   below the image ("blank space") so the text has empty room.
+ *   Resize to the Magnific standard: >= 2050 px per side and >= 4.2 MP
+ *   (upscale only, high-quality canvas smoothing).
+ *   Build a layered PSD: optional "Editable Text" (a real Photoshop type
+ *   layer, visible, on top) + the mode's layers — RGB 8-bit, no PSB. The
+ *   text layer also carries a raster preview of the text so the file
+ *   displays correctly before Photoshop re-renders it.
+ *   Build a white-background JPG at quality 0.95 (and a PNG), optionally
+ *   with the same text drawn in.
  *
  * What this does NOT do (Photoshop-only features, no browser equivalent):
  *   - No Content-Aware Fill: the Background layer is solid white, not inpainted.
@@ -29,6 +35,21 @@
  */
 
 export type PsdRemovalMethod = 'ai' | 'warna-putih';
+
+/** What the PSD is built from. */
+export type PsdMode = 'remove-background' | 'editable-text-only' | 'blank-space';
+
+export type PsdBlankColor = 'white' | 'transparent';
+
+export interface PsdBlankSpaceSettings {
+  /** Add an extra blank strip above/below the image for the text. */
+  enabled: boolean;
+  position: 'top' | 'bottom';
+  /** Strip height as a percentage of the image height. */
+  heightPercent: number;
+  /** Fill of the blank strip / blank canvas. JPG is always white-filled. */
+  color: PsdBlankColor;
+}
 
 export type PsdTextFont = 'arial' | 'times' | 'georgia' | 'verdana' | 'impact';
 export type PsdTextPosition = 'top' | 'center' | 'bottom';
@@ -57,6 +78,10 @@ export interface PsdTransparentSettings {
   jpgQuality?: number;
   /** Optional editable text layer for the PSD. */
   editableText?: PsdEditableTextSettings;
+  /** Default 'remove-background' (the original workflow). */
+  mode?: PsdMode;
+  /** Extra blank strip, or the blank canvas fill in 'blank-space' mode. */
+  blankSpace?: PsdBlankSpaceSettings;
 }
 
 export interface PsdJpgResult {
@@ -74,6 +99,8 @@ export interface PsdJpgResult {
   aiFallbackReason?: string;
   /** True when the PSD contains the editable text layer. */
   hasEditableText: boolean;
+  /** Mode that actually ran. */
+  mode: PsdMode;
 }
 
 export const MAGNIFIC_MIN_SIDE = 2050;
@@ -380,7 +407,9 @@ interface RenderedEditableText {
 function renderEditableText(
   settings: PsdEditableTextSettings,
   width: number,
-  height: number
+  height: number,
+  /** Vertical strip the text is placed in (the blank space, if any). */
+  area?: { top: number; height: number }
 ): RenderedEditableText | null {
   const rawText = settings.text.replace(/\r\n/g, '\n').trim();
   if (!settings.enabled || !rawText) return null;
@@ -433,13 +462,15 @@ function renderEditableText(
 
   const lineHeight = Math.round(fontSize * 1.2);
   const blockHeight = lineHeight * lines.length;
-  const marginY = height * 0.05;
+  const areaTop = area ? area.top : 0;
+  const areaHeight = area ? area.height : height;
+  const marginY = areaHeight * 0.05;
   const blockTop =
     settings.position === 'top'
-      ? marginY
+      ? areaTop + marginY
       : settings.position === 'center'
-        ? Math.max(0, (height - blockHeight) / 2)
-        : Math.max(0, height - marginY - blockHeight);
+        ? areaTop + Math.max(0, (areaHeight - blockHeight) / 2)
+        : areaTop + Math.max(0, areaHeight - marginY - blockHeight);
   const anchorX =
     settings.alignment === 'left'
       ? marginX
@@ -489,33 +520,40 @@ function renderEditableText(
   };
 }
 
+interface PsdBaseLayer {
+  name: string;
+  canvas: HTMLCanvasElement;
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+  hidden?: boolean;
+}
+
+function solidCanvas(width: number, height: number, color: string | null): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, width);
+  canvas.height = Math.max(1, height);
+  if (color) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context tidak tersedia');
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  return canvas;
+}
+
 async function buildPsdBlob(
-  subjectCanvas: HTMLCanvasElement,
   width: number,
   height: number,
+  /** Layers below the text, top-to-bottom (ag-psd order). */
+  baseLayers: PsdBaseLayer[],
+  /** Visible-layers composite; ag-psd does not re-render it for us. */
+  compositeCanvas: HTMLCanvasElement,
   editableText?: { settings: PsdEditableTextSettings; rendered: RenderedEditableText } | null
 ): Promise<Blob> {
   // Dynamic import only: ag-psd is only needed when this tab runs.
   const { writePsd } = await import('ag-psd');
-
-  const bgCanvas = document.createElement('canvas');
-  bgCanvas.width = width;
-  bgCanvas.height = height;
-  const bgCtx = bgCanvas.getContext('2d');
-  if (!bgCtx) throw new Error('Canvas 2D context tidak tersedia');
-  bgCtx.fillStyle = '#ffffff';
-  bgCtx.fillRect(0, 0, width, height);
-
-  // Composite = the visible layers only (Background is hidden), i.e. the
-  // transparent subject plus the editable text when present. ag-psd does
-  // not re-render the composite for us.
-  const compositeCanvas = document.createElement('canvas');
-  compositeCanvas.width = width;
-  compositeCanvas.height = height;
-  const compCtx = compositeCanvas.getContext('2d');
-  if (!compCtx) throw new Error('Canvas 2D context tidak tersedia');
-  compCtx.drawImage(subjectCanvas, 0, 0);
-  if (editableText) compCtx.drawImage(editableText.rendered.canvas, 0, 0);
 
   // Editable text = a real Photoshop type layer (double-click the T icon
   // to edit the words), with a raster preview attached so the file shows
@@ -562,30 +600,20 @@ async function buildPsdBlob(
       bitsPerChannel: 8,
       canvas: compositeCanvas,
       // ag-psd lists children top-to-bottom: Editable Text on top, then
-      // Objek, Background below.
+      // the mode's layers below it.
       children: [
         ...(textLayer ? [textLayer] : []),
-        {
-          name: 'Objek',
-          canvas: subjectCanvas,
-          top: 0,
-          left: 0,
-          bottom: height,
-          right: width,
+        ...baseLayers.map((layer) => ({
+          name: layer.name,
+          canvas: layer.canvas,
+          hidden: layer.hidden,
+          top: layer.top,
+          left: layer.left,
+          bottom: layer.bottom,
+          right: layer.right,
           opacity: 1,
           blendMode: 'normal' as const,
-        },
-        {
-          name: 'Background',
-          canvas: bgCanvas,
-          hidden: true,
-          top: 0,
-          left: 0,
-          bottom: height,
-          right: width,
-          opacity: 1,
-          blendMode: 'normal' as const,
-        },
+        })),
       ],
     },
     { generateThumbnail: true }
@@ -611,39 +639,75 @@ export async function processImageToPsdJpg(
   const origH = originalImg.naturalHeight || originalImg.height;
   if (!origW || !origH) throw new Error('Ukuran gambar tidak terbaca');
 
-  // 2. Remove the background.
-  let subjectCanvas: HTMLCanvasElement;
+  const mode: PsdMode = settings.mode ?? 'remove-background';
+  const blank = settings.blankSpace;
+  const blankColor: PsdBlankColor = blank?.color ?? 'white';
+
+  // 2. Base image at Magnific size, depending on the mode. Only
+  // 'remove-background' runs background removal; 'editable-text-only'
+  // keeps the original image whole (background NOT removed) and
+  // 'blank-space' discards the image content, keeping only its size.
+  const magnific = calculateMagnificDimensions(origW, origH);
+  const baseWidth = magnific.width;
+  const baseHeight = magnific.height;
+
   let method: 'ai' | 'warna-putih' = settings.method;
   let aiFallbackReason: string | undefined;
-  if (settings.method === 'ai') {
-    try {
-      subjectCanvas = await removeBackgroundAi(file, onProgress);
-    } catch (err) {
-      aiFallbackReason =
-        err instanceof Error ? err.message : 'Model AI gagal dimuat';
-      method = 'warna-putih';
+  let baseCanvas: HTMLCanvasElement | null = null;
+
+  if (mode === 'remove-background') {
+    let subjectCanvas: HTMLCanvasElement;
+    if (settings.method === 'ai') {
+      try {
+        subjectCanvas = await removeBackgroundAi(file, onProgress);
+      } catch (err) {
+        aiFallbackReason =
+          err instanceof Error ? err.message : 'Model AI gagal dimuat';
+        method = 'warna-putih';
+        subjectCanvas = await removeBackgroundColour(file);
+      }
+    } else {
       subjectCanvas = await removeBackgroundColour(file);
     }
-  } else {
-    subjectCanvas = await removeBackgroundColour(file);
+    // Clean up AI-mask noise, then defringe 1 px. Only for the AI path:
+    // the colour fallback has no such speckles.
+    if (method === 'ai') cleanIsolatedAlpha(subjectCanvas);
+    if (settings.defringe) defringeAlpha(subjectCanvas);
+    baseCanvas =
+      baseWidth === subjectCanvas.width && baseHeight === subjectCanvas.height
+        ? subjectCanvas
+        : resizeCanvas(subjectCanvas, baseWidth, baseHeight);
+  } else if (mode === 'editable-text-only') {
+    const originalCanvas = canvasFromImage(originalImg);
+    baseCanvas =
+      baseWidth === originalCanvas.width && baseHeight === originalCanvas.height
+        ? originalCanvas
+        : resizeCanvas(originalCanvas, baseWidth, baseHeight);
   }
 
-  // 3. Clean up AI-mask noise, then defringe 1 px.
-  // Only for the AI path: the colour fallback has no such speckles.
-  if (method === 'ai') cleanIsolatedAlpha(subjectCanvas);
-  if (settings.defringe) defringeAlpha(subjectCanvas);
+  // 3. Optional extra blank strip above/below the image, so the text has
+  // empty room instead of covering the picture. In 'blank-space' mode the
+  // whole canvas is already blank, so no strip is added.
+  const addBlankStrip = mode !== 'blank-space' && !!blank?.enabled;
+  const blankStripHeight = addBlankStrip
+    ? Math.max(1, Math.round((baseHeight * Math.min(80, Math.max(5, blank?.heightPercent ?? 20))) / 100))
+    : 0;
+  const width = baseWidth;
+  const height = baseHeight + blankStripHeight;
+  const megapixels = Number(((width * height) / 1_000_000).toFixed(2));
+  const imageTop = addBlankStrip && blank?.position === 'top' ? blankStripHeight : 0;
+  const blankStripTop = addBlankStrip && blank?.position === 'bottom' ? baseHeight : 0;
 
-  // 4. Resize to Magnific (upscale only).
-  const { width, height, megapixels } = calculateMagnificDimensions(origW, origH);
-  const resizedSubject =
-    width === subjectCanvas.width && height === subjectCanvas.height
-      ? subjectCanvas
-      : resizeCanvas(subjectCanvas, width, height);
-
-  // 5. Optional additional text, as an editable type layer in the PSD.
+  // 4. Optional additional text, as an editable type layer in the PSD.
+  // With a blank strip, the text is placed inside that strip.
   const textSettings = settings.editableText;
   const renderedText = textSettings
-    ? renderEditableText(textSettings, width, height)
+    ? renderEditableText(
+        textSettings,
+        width,
+        height,
+        addBlankStrip ? { top: blankStripTop, height: blankStripHeight } : undefined
+      )
     : null;
   const editableText =
     textSettings && renderedText
@@ -651,33 +715,89 @@ export async function processImageToPsdJpg(
       : null;
   const drawTextInRaster = !!(editableText && textSettings?.includeInRaster);
 
-  // 6. Layered PSD (Editable Text + Objek transparan + Background putih
-  // tersembunyi).
-  const psdBlob = await buildPsdBlob(resizedSubject, width, height, editableText);
+  // 5. Layers below the text (top-to-bottom) + visible composite.
+  const baseLayers: PsdBaseLayer[] = [];
+  const compositeCanvas = solidCanvas(width, height, null);
+  const compCtx = compositeCanvas.getContext('2d');
+  if (!compCtx) throw new Error('Canvas 2D context tidak tersedia');
+
+  if (mode === 'blank-space') {
+    const blankCanvas = solidCanvas(
+      width,
+      height,
+      blankColor === 'white' ? '#ffffff' : null
+    );
+    baseLayers.push({
+      name: 'Blank Space',
+      canvas: blankCanvas,
+      top: 0,
+      left: 0,
+      bottom: height,
+      right: width,
+    });
+    compCtx.drawImage(blankCanvas, 0, 0);
+  } else if (baseCanvas) {
+    baseLayers.push({
+      name: mode === 'remove-background' ? 'Objek' : 'Gambar',
+      canvas: baseCanvas,
+      top: imageTop,
+      left: 0,
+      bottom: imageTop + baseHeight,
+      right: width,
+    });
+    if (addBlankStrip && blankColor === 'white') {
+      baseLayers.push({
+        name: 'Blank Space',
+        canvas: solidCanvas(width, blankStripHeight, '#ffffff'),
+        top: blankStripTop,
+        left: 0,
+        bottom: blankStripTop + blankStripHeight,
+        right: width,
+      });
+      compCtx.fillStyle = '#ffffff';
+      compCtx.fillRect(0, blankStripTop, width, blankStripHeight);
+    }
+    compCtx.drawImage(baseCanvas, 0, imageTop);
+    if (mode === 'remove-background') {
+      baseLayers.push({
+        name: 'Background',
+        canvas: solidCanvas(width, height, '#ffffff'),
+        hidden: true,
+        top: 0,
+        left: 0,
+        bottom: height,
+        right: width,
+      });
+    }
+  }
+  if (renderedText) compCtx.drawImage(renderedText.canvas, 0, 0);
+
+  // 6. Layered PSD (Editable Text on top of the mode's layers).
+  const psdBlob = await buildPsdBlob(width, height, baseLayers, compositeCanvas, editableText);
 
   // 7. JPG on solid white, max quality.
-  const jpgCanvas = document.createElement('canvas');
-  jpgCanvas.width = width;
-  jpgCanvas.height = height;
+  const jpgCanvas = solidCanvas(width, height, '#ffffff');
   const jpgCtx = jpgCanvas.getContext('2d');
   if (!jpgCtx) throw new Error('Canvas 2D context tidak tersedia');
-  jpgCtx.fillStyle = '#ffffff';
-  jpgCtx.fillRect(0, 0, width, height);
-  jpgCtx.drawImage(resizedSubject, 0, 0);
+  if (mode !== 'blank-space' && baseCanvas) jpgCtx.drawImage(baseCanvas, 0, imageTop);
   if (drawTextInRaster && renderedText) jpgCtx.drawImage(renderedText.canvas, 0, 0);
   const jpgBlob = await canvasToBlob(jpgCanvas, 'image/jpeg', jpgQuality);
 
-  // Transparent PNG (full Magnific size) — also used for the preview.
-  let pngCanvas = resizedSubject;
-  if (drawTextInRaster && renderedText) {
-    pngCanvas = document.createElement('canvas');
-    pngCanvas.width = width;
-    pngCanvas.height = height;
-    const pngCtx = pngCanvas.getContext('2d');
-    if (!pngCtx) throw new Error('Canvas 2D context tidak tersedia');
-    pngCtx.drawImage(resizedSubject, 0, 0);
-    pngCtx.drawImage(renderedText.canvas, 0, 0);
+  // PNG at full output size — also used for the preview. Transparent
+  // wherever the PSD composite is transparent (white blank stays white).
+  const pngCanvas = solidCanvas(width, height, null);
+  const pngCtx = pngCanvas.getContext('2d');
+  if (!pngCtx) throw new Error('Canvas 2D context tidak tersedia');
+  if (mode === 'blank-space' && blankColor === 'white') {
+    pngCtx.fillStyle = '#ffffff';
+    pngCtx.fillRect(0, 0, width, height);
   }
+  if (addBlankStrip && blankColor === 'white') {
+    pngCtx.fillStyle = '#ffffff';
+    pngCtx.fillRect(0, blankStripTop, width, blankStripHeight);
+  }
+  if (mode !== 'blank-space' && baseCanvas) pngCtx.drawImage(baseCanvas, 0, imageTop);
+  if (drawTextInRaster && renderedText) pngCtx.drawImage(renderedText.canvas, 0, 0);
   const previewBlob = await canvasToBlob(pngCanvas, 'image/png');
   const previewUrl = URL.createObjectURL(previewBlob);
 
@@ -692,5 +812,6 @@ export async function processImageToPsdJpg(
     method,
     aiFallbackReason,
     hasEditableText: !!editableText,
+    mode,
   };
 }

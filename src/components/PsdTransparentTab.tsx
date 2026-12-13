@@ -18,6 +18,8 @@ import {
   PsdTextFont,
   PsdTextPosition,
   PsdTextAlignment,
+  PsdMode,
+  PsdBlankColor,
   MAGNIFIC_MIN_SIDE,
   MAGNIFIC_MIN_AREA,
 } from '../utils/psdTransparentEngine';
@@ -72,6 +74,15 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
   const [textPosition, setTextPosition] = useState<PsdTextPosition>('bottom');
   const [textAlignment, setTextAlignment] = useState<PsdTextAlignment>('center');
   const [textInRaster, setTextInRaster] = useState(true);
+
+  // PSD mode: remove background (original), editable text only with the
+  // original background kept, or a blank canvas with only the text.
+  const [psdMode, setPsdMode] = useState<PsdMode>('remove-background');
+  // Extra blank strip above/below the image for the text.
+  const [blankEnabled, setBlankEnabled] = useState(false);
+  const [blankPosition, setBlankPosition] = useState<'top' | 'bottom'>('bottom');
+  const [blankHeightPercent, setBlankHeightPercent] = useState(20);
+  const [blankColor, setBlankColor] = useState<PsdBlankColor>('white');
 
   const handleFileUpload = (fileList: FileList | null) => {
     if (!fileList) return;
@@ -153,6 +164,13 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
                 alignment: textAlignment,
                 includeInRaster: textInRaster,
               },
+              mode: psdMode,
+              blankSpace: {
+                enabled: blankEnabled,
+                position: blankPosition,
+                heightPercent: blankHeightPercent,
+                color: blankColor,
+              },
             },
             (key, current, total) => {
               if (total > 0) {
@@ -167,6 +185,12 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               ? ` (AI gagal — fallback warna putih: ${res.aiFallbackReason || ''})`
               : '';
           const textNote = res.hasEditableText ? ' • Editable Text di PSD' : '';
+          const modeNote =
+            res.mode === 'editable-text-only'
+              ? ' • Background tidak dihapus'
+              : res.mode === 'blank-space'
+                ? ' • Blank Space'
+                : '';
           const psdResult: ProcessedResult = {
             id: `${item.id}-psd`,
             originalName: item.file.name,
@@ -181,7 +205,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             metadataPreserved: false,
             detectedKeywordsCount: 0,
             dimensions: { width: res.width, height: res.height },
-            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${methodNote}`,
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${modeNote}${methodNote}`,
           };
           const jpgResult: ProcessedResult = {
             id: `${item.id}-jpg`,
@@ -197,7 +221,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             metadataPreserved: false,
             detectedKeywordsCount: 0,
             dimensions: { width: res.width, height: res.height },
-            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${methodNote}`,
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${modeNote}${methodNote}`,
           };
           const pngResult: ProcessedResult = {
             id: `${item.id}-png`,
@@ -213,7 +237,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             metadataPreserved: false,
             detectedKeywordsCount: 0,
             dimensions: { width: res.width, height: res.height },
-            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${methodNote}`,
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${modeNote}${methodNote}`,
           };
           // Only the formats the user ticked in Settings.
           return [
@@ -336,6 +360,59 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
           </h4>
 
           <div className="flex flex-col gap-2">
+            <span className="text-xs text-[#f8fafc] font-semibold">Mode PSD:</span>
+            <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+              <input
+                type="radio"
+                name="psd-mode"
+                checked={psdMode === 'remove-background'}
+                onChange={() => setPsdMode('remove-background')}
+                className="mt-0.5 accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>
+                <strong>Hapus Background</strong>
+                <span className="block text-[11px] text-[#94a3b8]">
+                  Seperti sebelumnya: Objek transparan + Background putih tersembunyi +
+                  Editable Text.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+              <input
+                type="radio"
+                name="psd-mode"
+                checked={psdMode === 'editable-text-only'}
+                onChange={() => setPsdMode('editable-text-only')}
+                className="mt-0.5 accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>
+                <strong>Hanya Editable Text</strong>
+                <span className="block text-[11px] text-[#94a3b8]">
+                  Background TIDAK dihapus. Gambar asli utuh jadi layer Gambar, hanya
+                  ditambah layer Editable Text di atasnya. Lebih cepat, tanpa model AI.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+              <input
+                type="radio"
+                name="psd-mode"
+                checked={psdMode === 'blank-space'}
+                onChange={() => setPsdMode('blank-space')}
+                className="mt-0.5 accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>
+                <strong>Blank Space</strong>
+                <span className="block text-[11px] text-[#94a3b8]">
+                  Kanvas kosong + Editable Text saja, tanpa gambar. Gambar yang dimasukkan
+                  hanya menentukan ukuran kanvasnya.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          {psdMode === 'remove-background' && (
+          <div className="flex flex-col gap-2 border-t border-[#334155] pt-3">
             <span className="text-xs text-[#f8fafc] font-semibold">Hapus Background:</span>
             <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
               <input
@@ -369,6 +446,84 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               </span>
             </label>
           </div>
+          )}
+
+          <div className="flex flex-col gap-2 border-t border-[#334155] pt-3">
+            <span className="text-xs text-[#f8fafc] font-semibold">Blank Space:</span>
+            {psdMode === 'blank-space' ? (
+              <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                Warna kanvas kosong
+                <select
+                  value={blankColor}
+                  onChange={(e) => setBlankColor(e.target.value as PsdBlankColor)}
+                  className="bg-[#0f172a] border border-[#334155] rounded-lg text-xs p-2 text-[#f8fafc] outline-none focus:border-[#0ea5e9] cursor-pointer"
+                >
+                  <option value="white">Putih</option>
+                  <option value="transparent">Transparan</option>
+                </select>
+              </label>
+            ) : (
+              <>
+                <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+                  <input
+                    type="checkbox"
+                    checked={blankEnabled}
+                    onChange={(e) => setBlankEnabled(e.target.checked)}
+                    className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+                  />
+                  <span>
+                    <strong>Tambah blank space untuk teks</strong>
+                    <span className="block text-[11px] text-[#94a3b8]">
+                      Kanvas diperpanjang dengan area kosong, teks ditaruh di area kosong
+                      itu jadi tidak menutupi gambar.
+                    </span>
+                  </span>
+                </label>
+                {blankEnabled && (
+                  <div className="flex flex-col gap-2 pl-6">
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                        Posisi blank space
+                        <select
+                          value={blankPosition}
+                          onChange={(e) =>
+                            setBlankPosition(e.target.value as 'top' | 'bottom')
+                          }
+                          className="bg-[#0f172a] border border-[#334155] rounded-lg text-xs p-2 text-[#f8fafc] outline-none focus:border-[#0ea5e9] cursor-pointer"
+                        >
+                          <option value="bottom">Di bawah gambar</option>
+                          <option value="top">Di atas gambar</option>
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                        Warna blank space
+                        <select
+                          value={blankColor}
+                          onChange={(e) => setBlankColor(e.target.value as PsdBlankColor)}
+                          className="bg-[#0f172a] border border-[#334155] rounded-lg text-xs p-2 text-[#f8fafc] outline-none focus:border-[#0ea5e9] cursor-pointer"
+                        >
+                          <option value="white">Putih</option>
+                          <option value="transparent">Transparan</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label className="flex flex-col gap-1 text-[11px] text-[#94a3b8]">
+                      Tinggi blank space: {blankHeightPercent}% tinggi gambar
+                      <input
+                        type="range"
+                        min={10}
+                        max={50}
+                        step={5}
+                        value={blankHeightPercent}
+                        onChange={(e) => setBlankHeightPercent(Number(e.target.value))}
+                        className="w-full accent-[#0ea5e9] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
 
           <div className="flex flex-col gap-2 border-t border-[#334155] pt-3">
             <span className="text-xs text-[#f8fafc] font-semibold">Format Output:</span>
@@ -382,8 +537,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               <span>
                 <strong>PSD</strong>
                 <span className="block text-[11px] text-[#94a3b8]">
-                  Layer Editable Text (kalau diaktifkan) + Objek transparan + Background
-                  putih tersembunyi.
+                  Layer Editable Text (kalau diaktifkan) + layer sesuai Mode PSD.
                 </span>
               </span>
             </label>
@@ -411,7 +565,8 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               <span>
                 <strong>PNG</strong>
                 <span className="block text-[11px] text-[#94a3b8]">
-                  Transparan, ukuran penuh Magnific. Untuk dipakai di desain / marketplace lain.
+                  Ukuran penuh Magnific, transparan di area yang memang transparan. Untuk
+                  dipakai di desain / marketplace lain.
                 </span>
               </span>
             </label>
@@ -549,23 +704,24 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             )}
           </div>
 
-          <label className="flex items-center gap-2 cursor-pointer text-xs text-[#f8fafc] border-t border-[#334155] pt-3">
-            <input
-              type="checkbox"
-              checked={defringe}
-              onChange={(e) => setDefringe(e.target.checked)}
-              className="rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
-            />
-            <span>Rapikan pinggiran 1 px (Defringe)</span>
-          </label>
+          {psdMode === 'remove-background' && (
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-[#f8fafc] border-t border-[#334155] pt-3">
+              <input
+                type="checkbox"
+                checked={defringe}
+                onChange={(e) => setDefringe(e.target.checked)}
+                className="rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+              />
+              <span>Rapikan pinggiran 1 px (Defringe)</span>
+            </label>
+          )}
 
           <div className="text-[11px] text-[#94a3b8] leading-relaxed border-t border-[#334155] pt-3">
             <p>
-              Output: PSD — <strong className="text-[#f8fafc]">Editable Text</strong> (layer teks
-              asli, bisa diedit di Photoshop) + <strong className="text-[#f8fafc]">Objek</strong>{' '}
-              (transparan, terlihat) + <strong className="text-[#f8fafc]">Background</strong>{' '}
-              (putih solid, tersembunyi) — JPG latar putih kualitas 0,95 — dan PNG transparan
-              ukuran penuh. Centang format yang diinginkan di atas.
+              Output PSD mengikuti Mode PSD di atas, dengan{' '}
+              <strong className="text-[#f8fafc]">Editable Text</strong> (layer teks asli, bisa
+              diedit di Photoshop) di lapisan paling atas — plus JPG latar putih kualitas 0,95
+              dan PNG ukuran penuh. Centang format yang diinginkan di atas.
             </p>
             <p className="mt-1">
               Ukuran Magnific: min {MAGNIFIC_MIN_SIDE} px per sisi &amp; min{' '}
