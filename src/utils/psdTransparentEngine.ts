@@ -4,8 +4,10 @@
  *
  * Per input image, one of three modes:
  *   - 'remove-background': remove the background (AI subject detection, or
- *     white-colour fallback), defringe 1 px, "Objek" transparent layer +
- *     solid-white "Background" hidden below.
+ *     white-colour fallback), clean edges (defringe + halo removal),
+ *     "Objek" transparent layer as an embedded Smart Object (double-click
+ *     in Photoshop opens the cut-out as its own document) + solid-white
+ *     "Background" hidden below.
  *   - 'editable-text-only': keep the original image whole as the "Gambar"
  *     layer — the background is NOT removed — and only add the text.
  *   - 'blank-space': a blank canvas (white or transparent "Blank Space"
@@ -80,6 +82,11 @@ export interface PsdTransparentSettings {
   editableText?: PsdEditableTextSettings;
   /** Default 'remove-background' (the original workflow). */
   mode?: PsdMode;
+  /**
+   * In 'remove-background' mode, make the "Objek" result layer an
+   * embedded Smart Object. Default true.
+   */
+  smartObject?: boolean;
   /** Extra blank strip, or the blank canvas fill in 'blank-space' mode. */
   blankSpace?: PsdBlankSpaceSettings;
 }
@@ -101,6 +108,8 @@ export interface PsdJpgResult {
   hasEditableText: boolean;
   /** Mode that actually ran. */
   mode: PsdMode;
+  /** True when the PSD result layer is an embedded Smart Object. */
+  hasSmartObject: boolean;
 }
 
 export const MAGNIFIC_MIN_SIDE = 2050;
@@ -205,6 +214,78 @@ export function defringeAlpha(canvas: HTMLCanvasElement): void {
       }
     }
   }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Clean subject edges ("pinggiran bersih") on raw RGBA pixels:
+ *  - faint fringe alpha (< 24) is dropped completely;
+ *  - semi-transparent edge alpha is contrast-stretched so the soft halo
+ *    band left by the AI mask becomes a tighter edge;
+ *  - the colour of semi-transparent edge pixels (often blended with the
+ *    old background, e.g. a white halo) is replaced by the colour of the
+ *    nearest solid interior pixels, keeping the alpha — the standard
+ *    edge-colour decontamination trick, without eating thin detail the
+ *    way extra erosion would.
+ * Solid interior pixels are untouched.
+ */
+export function cleanEdgePixels(data: Uint8ClampedArray, w: number, h: number): void {
+  const total = w * h;
+  for (let i = 0; i < total; i++) {
+    const p = i * 4;
+    const a = data[p + 3];
+    if (a < 24) {
+      data[p + 3] = 0;
+    } else if (a < 255) {
+      data[p + 3] = Math.min(255, Math.round(((a - 24) * 255) / 207));
+    }
+  }
+  // Two passes of colour extension from solid neighbours into the
+  // semi-transparent band.
+  for (let pass = 0; pass < 2; pass++) {
+    const src = new Uint8ClampedArray(data);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const p = i * 4;
+        const a = src[p + 3];
+        if (a === 0 || a >= 250) continue;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let n = 0;
+        const neighbours = [
+          x > 0 ? i - 1 : -1,
+          x < w - 1 ? i + 1 : -1,
+          y > 0 ? i - w : -1,
+          y < h - 1 ? i + w : -1,
+        ];
+        for (const j of neighbours) {
+          if (j < 0) continue;
+          const q = j * 4;
+          if (src[q + 3] >= 250) {
+            r += src[q];
+            g += src[q + 1];
+            b += src[q + 2];
+            n++;
+          }
+        }
+        if (n > 0) {
+          data[p] = Math.round(r / n);
+          data[p + 1] = Math.round(g / n);
+          data[p + 2] = Math.round(b / n);
+        }
+      }
+    }
+  }
+}
+
+/** Canvas wrapper for cleanEdgePixels. */
+export function cleanEdges(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  cleanEdgePixels(imgData.data, canvas.width, canvas.height);
   ctx.putImageData(imgData, 0, 0);
 }
 
@@ -528,6 +609,20 @@ interface PsdBaseLayer {
   bottom: number;
   right: number;
   hidden?: boolean;
+  /** Embed this layer as a Photoshop Smart Object (placed layer). */
+  smartObject?: boolean;
+}
+
+function newGuid(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  // Fallback GUID (ag-psd requires the GUID format for placed layers).
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
 function solidCanvas(width: number, height: number, color: string | null): HTMLCanvasElement {
@@ -592,6 +687,86 @@ async function buildPsdBlob(
       })()
     : null;
 
+  // Smart Object layers: the layer's own canvas is also written as an
+  // embedded PSD document (linked file), and the layer becomes a placed
+  // layer pointing at it — in Photoshop it shows the Smart Object icon
+  // and double-clicking opens the cut-out as its own document.
+  const linkedFiles: {
+    id: string;
+    name: string;
+    type: string;
+    creator: string;
+    data: Uint8Array;
+  }[] = [];
+  const placedLayers = baseLayers.map((layer) => {
+    const base = {
+      name: layer.name,
+      canvas: layer.canvas,
+      hidden: layer.hidden,
+      top: layer.top,
+      left: layer.left,
+      bottom: layer.bottom,
+      right: layer.right,
+      opacity: 1,
+      blendMode: 'normal' as const,
+    };
+    if (!layer.smartObject) return base;
+    const layerWidth = Math.max(1, layer.right - layer.left);
+    const layerHeight = Math.max(1, layer.bottom - layer.top);
+    const innerBuffer = writePsd(
+      {
+        width: layerWidth,
+        height: layerHeight,
+        colorMode: 3, // RGB
+        bitsPerChannel: 8,
+        canvas: layer.canvas,
+        children: [
+          {
+            name: layer.name,
+            canvas: layer.canvas,
+            top: 0,
+            left: 0,
+            bottom: layerHeight,
+            right: layerWidth,
+            opacity: 1,
+            blendMode: 'normal' as const,
+          },
+        ],
+      },
+      { generateThumbnail: true }
+    );
+    const id = newGuid();
+    linkedFiles.push({
+      id,
+      name: `${layer.name}.psd`,
+      type: '8BPB',
+      creator: '8BIM',
+      data: new Uint8Array(innerBuffer),
+    });
+    return {
+      ...base,
+      placedLayer: {
+        id,
+        placed: id,
+        type: 'raster' as const,
+        // Transform corners: top-left, top-right, bottom-right, bottom-left.
+        transform: [
+          layer.left,
+          layer.top,
+          layer.right,
+          layer.top,
+          layer.right,
+          layer.bottom,
+          layer.left,
+          layer.bottom,
+        ],
+        width: layerWidth,
+        height: layerHeight,
+        resolution: { units: 'Density' as const, value: 72 },
+      },
+    };
+  });
+
   const buffer = writePsd(
     {
       width,
@@ -599,22 +774,10 @@ async function buildPsdBlob(
       colorMode: 3, // RGB
       bitsPerChannel: 8,
       canvas: compositeCanvas,
+      ...(linkedFiles.length > 0 ? { linkedFiles } : {}),
       // ag-psd lists children top-to-bottom: Editable Text on top, then
       // the mode's layers below it.
-      children: [
-        ...(textLayer ? [textLayer] : []),
-        ...baseLayers.map((layer) => ({
-          name: layer.name,
-          canvas: layer.canvas,
-          hidden: layer.hidden,
-          top: layer.top,
-          left: layer.left,
-          bottom: layer.bottom,
-          right: layer.right,
-          opacity: 1,
-          blendMode: 'normal' as const,
-        })),
-      ],
+      children: [...(textLayer ? [textLayer] : []), ...placedLayers],
     },
     { generateThumbnail: true }
   );
@@ -669,14 +832,22 @@ export async function processImageToPsdJpg(
     } else {
       subjectCanvas = await removeBackgroundColour(file);
     }
-    // Clean up AI-mask noise, then defringe 1 px. Only for the AI path:
-    // the colour fallback has no such speckles.
+    // Clean up AI-mask noise, then clean edges: defringe 1 px plus halo
+    // removal (faint alpha dropped, edge colour decontaminated). Only
+    // the isolated-speckle cleanup is AI-only; the colour fallback has
+    // no such speckles but still benefits from clean edges.
     if (method === 'ai') cleanIsolatedAlpha(subjectCanvas);
-    if (settings.defringe) defringeAlpha(subjectCanvas);
+    if (settings.defringe) {
+      defringeAlpha(subjectCanvas);
+      cleanEdges(subjectCanvas);
+    }
     baseCanvas =
       baseWidth === subjectCanvas.width && baseHeight === subjectCanvas.height
         ? subjectCanvas
         : resizeCanvas(subjectCanvas, baseWidth, baseHeight);
+    // Upscaling softens the edge again and spreads a faint halo; run the
+    // (non-eroding) edge cleanup once more at output size.
+    if (settings.defringe && baseCanvas !== subjectCanvas) cleanEdges(baseCanvas);
   } else if (mode === 'editable-text-only') {
     const originalCanvas = canvasFromImage(originalImg);
     baseCanvas =
@@ -744,6 +915,10 @@ export async function processImageToPsdJpg(
       left: 0,
       bottom: imageTop + baseHeight,
       right: width,
+      // The remove-background result is an embedded Smart Object by
+      // default, like the BG smart-object layer in Jaket's Photoshop
+      // workflow; double-clicking it opens the cut-out document.
+      smartObject: mode === 'remove-background' && settings.smartObject !== false,
     });
     if (addBlankStrip && blankColor === 'white') {
       baseLayers.push({
@@ -813,5 +988,6 @@ export async function processImageToPsdJpg(
     aiFallbackReason,
     hasEditableText: !!editableText,
     mode,
+    hasSmartObject: mode === 'remove-background' && settings.smartObject !== false,
   };
 }

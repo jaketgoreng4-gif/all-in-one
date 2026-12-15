@@ -53,6 +53,8 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
 
   const [method, setMethod] = useState<PsdRemovalMethod>('ai');
   const [defringe, setDefringe] = useState(true);
+  // Remove-background result layer as an embedded Smart Object.
+  const [smartObject, setSmartObject] = useState(true);
   // Output formats the user wants per image — all on by default.
   const [outputPsd, setOutputPsd] = useState(true);
   const [outputJpg, setOutputJpg] = useState(true);
@@ -152,6 +154,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             {
               method,
               defringe,
+              smartObject,
               jpgQuality: 0.95,
               editableText: {
                 enabled: textEnabled,
@@ -185,6 +188,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               ? ` (AI gagal — fallback warna putih: ${res.aiFallbackReason || ''})`
               : '';
           const textNote = res.hasEditableText ? ' • Editable Text di PSD' : '';
+          const smartNote = res.hasSmartObject ? ' • Objek Smart Object' : '';
           const modeNote =
             res.mode === 'editable-text-only'
               ? ' • Background tidak dihapus'
@@ -205,7 +209,7 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
             metadataPreserved: false,
             detectedKeywordsCount: 0,
             dimensions: { width: res.width, height: res.height },
-            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${modeNote}${methodNote}`,
+            title: `${res.width}×${res.height} px • ${res.megapixels} MP${textNote}${smartNote}${modeNote}${methodNote}`,
           };
           const jpgResult: ProcessedResult = {
             id: `${item.id}-jpg`,
@@ -372,8 +376,8 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
               <span>
                 <strong>Hapus Background</strong>
                 <span className="block text-[11px] text-[#94a3b8]">
-                  Seperti sebelumnya: Objek transparan + Background putih tersembunyi +
-                  Editable Text.
+                  Objek transparan sebagai Smart Object dengan pinggiran bersih +
+                  Background putih tersembunyi + Editable Text.
                 </span>
               </span>
             </label>
@@ -705,15 +709,39 @@ export const PsdTransparentTab: React.FC<PsdTransparentTabProps> = ({
           </div>
 
           {psdMode === 'remove-background' && (
-            <label className="flex items-center gap-2 cursor-pointer text-xs text-[#f8fafc] border-t border-[#334155] pt-3">
-              <input
-                type="checkbox"
-                checked={defringe}
-                onChange={(e) => setDefringe(e.target.checked)}
-                className="rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
-              />
-              <span>Rapikan pinggiran 1 px (Defringe)</span>
-            </label>
+            <div className="flex flex-col gap-2 border-t border-[#334155] pt-3">
+              <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+                <input
+                  type="checkbox"
+                  checked={smartObject}
+                  onChange={(e) => setSmartObject(e.target.checked)}
+                  className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+                />
+                <span>
+                  Hasil jadi Smart Object
+                  <span className="block text-[11px] text-[#94a3b8]">
+                    Layer Objek di PSD jadi Smart Object (ada ikonnya di Photoshop).
+                    Klik dua kali ikonnya untuk membuka hasil remove background sebagai
+                    dokumen sendiri.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer text-xs text-[#f8fafc]">
+                <input
+                  type="checkbox"
+                  checked={defringe}
+                  onChange={(e) => setDefringe(e.target.checked)}
+                  className="mt-0.5 rounded accent-[#0ea5e9] w-4 h-4 cursor-pointer"
+                />
+                <span>
+                  Pinggiran bersih
+                  <span className="block text-[11px] text-[#94a3b8]">
+                    Defringe 1 px + hapus halo sisa background di tepi objek, supaya
+                    pinggirannya bersih di atas background apa pun.
+                  </span>
+                </span>
+              </label>
+            </div>
           )}
 
           <div className="text-[11px] text-[#94a3b8] leading-relaxed border-t border-[#334155] pt-3">
